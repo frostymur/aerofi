@@ -30,6 +30,7 @@ Richer multi-purpose `rofi`-mode apps, beyond the minimal [`rofi.sh`](rofi.sh) m
 | **[`power-menu.sh`](power-menu.sh)** | Sleep, lock, log out, restart, or shut down — a Nerd-Font power menu. |
 | **[`two-step.sh`](two-step.sh)** | Pick a category, then an item — a minimal multi-step sub-menu demo (see the [multi-step guide](../../docs/multi-step-scripts.md)). |
 | **[`quicklinks.py`](quicklinks.py)** | A personal quick-links list in `~/.config/aerofi/quicklinks.json`; type a URL to add one. |
+| **[`file-search.sh`](file-search.sh)** | **Live file search** — the roster is held in the script process and filtered in-process on each keystroke (`\0live-search` + `\0change`), so aerofi's memory stays flat. Type `f ` to route straight in via `@aerofi.prefix`. |
 
 ---
 
