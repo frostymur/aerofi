@@ -87,11 +87,6 @@ apps = true
 # Default: true
 scripts = true
 
-# Index macOS System Settings panes (reserved for a later release).
-# Type: Boolean
-# Default: true
-system_settings = true
-
 # ------------------------------------------------------------------------------
 # [modes] - Runtime Source Filters
 # ------------------------------------------------------------------------------

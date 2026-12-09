@@ -1,78 +1,73 @@
 # aerofi Roadmap
 
 Ideas and proposals that came out of development discussions. Not a
-commitment — items may be reworked, split, or dropped.
+commitment — items may be reworked, split, or dropped. This file is kept
+honest: shipped work is moved to "Shipped" rather than silently left open.
 
-## Script UX (Rofi protocol extensions)
+## Next up
 
-- [ ] **Hover / active-item events.** Send a `\0event\x1factive...` line
-  to the running script when the selection changes (arrows, mouse), so
-  scripts can react to navigation, not just typing and Enter. Currently
-  scripts only see `change` / `select` / `action` / `custom`.
-- [ ] **Dynamic right-panel preview (Raycast-style Detail View).** Built
-  on hover events: the script pushes `\0preview\x1f<markdown>` (or
-  `\0preview-file`) as the user moves through the list, so the preview
-  panel updates per item. Gives split-view clipboard/file managers a
-  full text/image preview of the highlighted entry.
-- [ ] **Image rendering in the markdown preview.** `render_md_block`
-  currently skips `![alt](path)` tags (see `core/markdown.rs`); render
-  them with GPUI `img()` so `\0preview` can show image entries.
-- [ ] **Action Menus (`Cmd+K`).** A native action menu over the list:
-  built-in entries for apps/builtins (Open, Reveal in Finder, Copy
-  Path) plus script-declared actions via an `\0actions\x1f...` row
-  attribute, with the chosen action delivered back as
-  `\0event\x1faction...`.
-- [ ] **Declarative forms.** A `\0form\x1f[...]` protocol command
-  (text fields, dropdowns, checkboxes) rendered natively by the
-  launcher; answers returned to the script over stdin as structured
-  data. Raycast-grade multi-step inputs without an SDK.
+- [ ] **CLI + pipe-in (dmenu/rofi one-shot).** Make aerofi invokable from the
+  shell, not only via the global hotkey:
+  - `aerofi -e '…'` / **stdin pipe-in** → read items from stdin, return the
+    selection to stdout with rofi exit codes — a drop-in for `… | rofi` in
+    scripts.
+  - `aerofi -show <mode>` / `aerofi <script>` → IPC to the running daemon.
+  - `aerofi run <script> <mode>` → headless one-shot.
+  This is what makes `aerospace list-windows | aerofi` real (the README's
+  promise). Highest-priority gap: the daemon path is hotkey-only today and
+  the launcher never reads its own stdin.
 
-## Core / indexer
+## Script UX (Rofi protocol)
 
-- [x] **Filesystem watcher for script folders** (`notify`-based FSEvents
-  watcher, `core/script_watcher.rs`): new/removed scripts appear without
-  a restart or manual Cmd+R; `reconcile_daemons` keeps inline daemons in
-  sync.
+- [ ] **Declarative forms (`\0form`)** — *deferred, not dropped.* Native
+  text/dropdown/checkbox fields rendered by the launcher. On hold because
+  `@aerofi.argument1..3` (text/password/dropdown) plus the two-way `rofi`
+  mode (a script can render a "form" as a list step) already cover most
+  multi-step inputs without a new core protocol surface. Revisit only with a
+  concrete script that needs it.
 
 ## Modes & navigation
 
-- [x] **Global hotkey access to plugins.** `[bindings.global]` names that
-  resolve to no app/script/builtin fall through to the loaded plugins:
-  the launcher opens directly in the plugin's mode (prefix applied and
-  hidden) —
-  rofi-style mode hotkeys without typing. The same primitive is exposed
-  to themes via the `plugin:<name>` button action (and, through it, to a
-  button's `hotkey`).
-- [x] **Runtime source filter (Apps / Scripts / All).** `[modes]` defines
-  named source filters (comma-separated: `apps`, `scripts`, `builtins`,
-  `all`), resolved into an allocation-free `SourceMask` applied inside
-  `SearchIndex::search`. Any loaded plugin name is also a mode: it enters
-  the plugin's session with the prefix applied and hidden from the input
-  bar (an `active_plugin` session anchor guards backspace/word-delete).
-  Cmd+. cycles filters and plugins at runtime, and themes can bind
-  `mode:<name>` button actions (with their own hotkeys); the active mode
-  renders as an input-bar badge. No config edit or restart — works for
-  read-only (e.g. Nix-managed) configs.
-- [ ] **Mode switcher (rofi-style tabs).** The larger follow-up built
-  on the two items above: a `mode-switcher` widget with tab buttons,
-  a `Button` selected/active state to show the current mode, and
-  named modes combining a source filter, a plugin, or a script
-  session.
+- [ ] **Mode switcher as a dedicated widget type.** Already composable from
+  `button` + `selected_when` (see `examples/themes/widgets/mode-switcher.toml`);
+  a single `mode-switcher` type would be convenience sugar, not a new
+  capability. Low priority.
 
 ## Widgets & theming
 
-- [ ] **Scrollbar / scroll position indicator.** Lists scroll without
-  a visible indicator (GPUI hides scrollbars, Zed-style). Add a
-  themable scrollbar (or at least a thin position bar) to
-  `[listview]` so long result sets show where the user is.
-- [ ] **Dynamic text widgets.** `text` widgets are static. Add
-  built-in dynamic values (e.g. a clock/date format) and a way to
-  pipe a script's output into a widget, turning footers into live
-  status bars (clock, system stats) without a second tool.
-- [ ] **Conditional widget visibility.** A `show_if`-style attribute
-  (e.g. query non-empty, Rofi mode, specific script) so buttons and
-  badges appear with context instead of always occupying layout
-  space.
-- [ ] **Gradients in color fields.** Colors currently accept flat
-  hex/rgb only. Support gradient values (stops + angle) for
-  backgrounds and borders.
+- [ ] **Dynamic `text` values** — a built-in clock/date in `text` widgets
+  (cheap). *Not* "pipe a script's output into a widget" — that is what
+  `inline` mode + `refreshTime` already does; don't duplicate it through the
+  theme layer.
+- [ ] **Images inside markdown** — `render_md_block` still skips
+  `![alt](path)`. Standalone images already work via `\0preview-image`; only
+  add inline-image markdown rendering if a script needs it.
+
+## Shipped (recently — moved here so the list stays honest)
+
+- [x] **Selection / active-item events** — the `\0event\x1fselection` stream
+  (arrows, j/k, re-emit) drives the cursor-following preview pane.
+- [x] **Dynamic right-panel preview** — `\0preview`, `\0preview-file`,
+  `\0preview-image`, `\0keep-rows`; rows render two-per-line while the pane
+  is open.
+- [x] **Action Menus (Cmd+K)** — built-ins (Open, Reveal, Copy Path, New
+  Window) plus `[actions.*.custom]` shell entries.
+- [x] **Scrollbar indicator** — themable thumb (color/width/position/
+  visible), rendered only when the list overflows.
+- [x] **Conditional widget state** — `visible_when` / `selected_when`
+  (one-comparison grammar); the auto-height measurer evaluates the same
+  snapshot so a hidden widget is never rendered *and* never measured.
+- [x] **Filesystem watcher** for script folders (`notify`/FSEvents).
+- [x] **Global hotkey access to plugins** + **runtime source filters**
+  (`[modes]`, `Cmd+.` cycle, `mode:` button actions).
+
+## Explicitly not doing (scope discipline, not "later")
+
+- **Gradients in color fields** — cosmetic and speculative; add on demand.
+- **Linux / Windows support** — architecturally excluded from v1 (see
+  ARCHITECTURE.md); the GPUI-free `core/` keeps the door open.
+- **A 2D layout / absolute-positioning widget canvas** — aerofi is a
+  flexbox-style *chrome* engine around a fixed input+list core, not a UI
+  design tool. Floating-glass aesthetics are achievable via the window blur +
+  alpha fills + per-widget radius/shadow; arbitrary overlay placement is out
+  of scope.

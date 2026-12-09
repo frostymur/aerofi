@@ -5,6 +5,11 @@ target-baseline/
 # Rust
 *.rs.bk
 
+# Built plugin shared libraries (compiled locally / in CI — not committed)
+examples/plugins/**/*.dylib
+examples/plugins/**/*.so
+examples/plugins/**/*.dll
+
 # macOS
 .DS_Store
 
