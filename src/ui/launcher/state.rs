@@ -452,14 +452,14 @@ the mode will show an empty list"
         // Type-to-route into a live-search script's session. Guarded so an
         // in-flight or open session is never re-entered; skipped when the
         // query has no space (a prefix always needs a trailing space).
-        if let Some(cx) = cx {
-            if self.rofi_session.is_none() && self.query.contains(' ') {
-                if let Some((idx, initial_query)) = self.prefix_route(&self.query) {
-                    let target = self.all[idx].clone();
-                    self.start_rofi_session(&target, vec![initial_query], cx);
-                    return;
-                }
-            }
+        if let Some(cx) = cx
+            && self.rofi_session.is_none()
+            && self.query.contains(' ')
+            && let Some((idx, initial_query)) = self.prefix_route(&self.query)
+        {
+            let target = self.all[idx].clone();
+            self.start_rofi_session(&target, vec![initial_query], cx);
+            return;
         }
 
         // A new query changes every row's highlight ranges; drop the memo.
@@ -502,7 +502,7 @@ the mode will show an empty list"
             let Some(rest) = query.strip_prefix(&format!("{pfx} ")) else {
                 continue;
             };
-            if best.as_ref().map_or(true, |b| pfx.len() > b.2) {
+            if best.as_ref().is_none_or(|b| pfx.len() > b.2) {
                 best = Some((i, rest.to_string(), pfx.len()));
             }
         }
