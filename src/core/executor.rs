@@ -341,7 +341,9 @@ pub fn run_bounded(
     args: &[String],
     stdout_cap: usize,
 ) -> std::io::Result<ScriptOutput> {
-    run_bounded_command(script_command(path).args(args), stdout_cap)
+    let mut cmd = script_command(path);
+    cmd.args(args);
+    run_bounded_command(cmd, stdout_cap)
 }
 
 /// Run an already-built [`Command`] with the same bounded capture as

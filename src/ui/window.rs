@@ -232,13 +232,13 @@ pub(crate) fn start_ipc(app: AsyncApp, view: Entity<Launcher>) {
     };
     eprintln!("aerofi: IPC socket at {}", path.display());
 
-    let (job_tx, mut job_rx) = futures::channel::mpsc::channel::<IpcJob>(4);
+    let (mut job_tx, mut job_rx) = futures::channel::mpsc::channel::<IpcJob>(4);
     let spawned = std::thread::Builder::new()
         .name("aerofi-ipc".to_string())
         .stack_size(256 * 1024)
         .spawn(move || {
             for stream in listener.incoming() {
-                let Ok(stream) = stream else {
+                let Ok(mut stream) = stream else {
                     break; // accept failed — the daemon is done serving
                 };
                 let _ = stream.set_read_timeout(Some(crate::core::cli::IPC_TIMEOUT));

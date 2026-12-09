@@ -1067,7 +1067,7 @@ no plugin by that name)"
                 // The one-shot's stdout is the selection channel: nothing
                 // else may be printed to it. Print, flush, exit 0.
                 println!("{text}");
-                let _ = std::io::stdout().flush();
+                let _ = std::io::Write::flush(&mut std::io::stdout());
                 std::process::exit(crate::core::cli::rofi_exit_code(
                     crate::core::cli::Outcome::Selected,
                 ));
