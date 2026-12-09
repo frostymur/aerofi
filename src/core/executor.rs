@@ -84,6 +84,18 @@ fn augment_script_path(cmd: &mut Command) {
     }
 }
 
+/// Build the `sh -c` command for a user-supplied command string (the CLI's
+/// `-e <cmd>`), with the same PATH augmentation and process-group isolation
+/// as indexed scripts.
+pub fn shell_command(cmd: &str) -> Command {
+    let mut c = Command::new("sh");
+    c.arg("-c");
+    c.arg(cmd);
+    augment_script_path(&mut c);
+    with_own_process_group(&mut c);
+    c
+}
+
 /// Return a `PATH` with the Homebrew bin dirs prepended (when present and not
 /// already listed), or `None` when no change is needed.
 fn augmented_path(current: &str) -> Option<String> {
@@ -329,11 +341,16 @@ pub fn run_bounded(
     args: &[String],
     stdout_cap: usize,
 ) -> std::io::Result<ScriptOutput> {
-    let mut child = script_command(path)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    run_bounded_command(script_command(path).args(args), stdout_cap)
+}
+
+/// Run an already-built [`Command`] with the same bounded capture as
+/// [`run_bounded`]. Used for the CLI's `-e <cmd>` one-shot, where the
+/// "script" is a shell command string rather than a file.
+pub fn run_bounded_command(mut cmd: Command, stdout_cap: usize) -> std::io::Result<ScriptOutput> {
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
 
     let script_pid = child.id();
     register_script(script_pid);
