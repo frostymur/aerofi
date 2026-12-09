@@ -48,6 +48,7 @@ fn grid_item(name: &str) -> Target {
             show_search: Some(false),
             columns: Some(3),
             layout: None,
+            prefix: None,
         };
     }
     t
@@ -873,6 +874,49 @@ fn app_target(name: &str, path: &str) -> Target {
         path: std::sync::Arc::from(PathBuf::from(path)),
         icon_path: None,
     }
+}
+
+#[test]
+fn prefix_routes_to_matching_rofi_script() {
+    // A live-search (rofi) script with prefix "f".
+    let file_search = {
+        let mut t = item("File Search");
+        if let Target::Script { mode, metatags, .. } = &mut t {
+            *mode = ScriptMode::Rofi;
+            metatags.prefix = Some("f".into());
+        }
+        t
+    };
+    // A fullOutput script with prefix "g" — has a prefix but is not routable.
+    let grid = {
+        let mut t = item("Grid");
+        if let Target::Script { metatags, .. } = &mut t {
+            metatags.prefix = Some("g".into());
+        }
+        t
+    };
+
+    let l = Launcher::new(
+        vec![
+            file_search,
+            grid,
+            app_target("Finder", "/Applications/Finder.app"),
+        ],
+        ThemeConfig::default(),
+        AppConfig::default(),
+        History::test_new(PathBuf::new(), Vec::new()),
+    );
+
+    // "f " routes to the rofi script (index 0) with an empty initial query.
+    assert_eq!(l.prefix_route("f "), Some((0, String::new())));
+    // "f pdf" routes with the post-prefix query.
+    assert_eq!(l.prefix_route("f pdf"), Some((0, "pdf".to_string())));
+    // "f" alone (no trailing space) does not route.
+    assert_eq!(l.prefix_route("f"), None);
+    // "g " has a prefix but the script is fullOutput, not rofi — no route.
+    assert_eq!(l.prefix_route("g "), None);
+    // Unrelated query.
+    assert_eq!(l.prefix_route("find"), None);
 }
 
 fn cmd_key(k: &str) -> Keystroke {

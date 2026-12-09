@@ -208,6 +208,11 @@ pub struct ScriptMetatags {
     pub columns: Option<usize>,
     /// Mode name for theme overrides (`# @aerofi.preset emoji`).
     pub layout: Option<String>,
+    /// Type-to-route prefix (`# @aerofi.prefix f`): typing the prefix
+    /// followed by a space in the main box routes into the script's rofi
+    /// session, with the text after the prefix as the initial query.
+    /// Read during search; never committed on execute (unlike the UI tags).
+    pub prefix: Option<String>,
 }
 
 /// A single launchable element: an application bundle, a shell script, or
@@ -563,6 +568,11 @@ impl Target {
                     "preset" if is_aerofi || metatags.layout.is_none() => {
                         metatags.layout = Some(value.to_string());
                     }
+                    // aerofi-only routing prefix (type-to-route into a rofi
+                    // session); no @raycast.* equivalent.
+                    "prefix" if is_aerofi => {
+                        metatags.prefix = Some(value.to_string());
+                    }
                     // Metadata annotations (supported via @aerofi.* and @raycast.*)
                     "schemaVersion" if is_aerofi || metadata.schema_version.is_none() => {
                         metadata.schema_version = value.parse::<u32>().ok();
@@ -882,6 +892,35 @@ echo "Theme switcher..."
 
         assert_eq!(metatags.show_search, Some(true));
         assert_eq!(metatags.columns, Some(2));
+
+        let _ = std::fs::remove_file(&file_path);
+    }
+
+    #[test]
+    fn parses_aerofi_prefix() {
+        let temp_dir = std::env::temp_dir();
+        let file_path = temp_dir.join(format!("test_aerofi_prefix_{}.sh", std::process::id()));
+
+        std::fs::write(
+            &file_path,
+            r#"#!/usr/bin/env bash
+# @aerofi.schemaVersion 1
+# @aerofi.title File Search
+# @aerofi.mode rofi
+# @aerofi.prefix fs
+echo hi
+"#,
+        )
+        .unwrap();
+
+        let target =
+            Target::script_from_file(&file_path).expect("Failed to parse script with prefix");
+        let Target::Script { metatags, mode, .. } = target else {
+            panic!("Expected Target::Script");
+        };
+
+        assert_eq!(mode, ScriptMode::Rofi);
+        assert_eq!(metatags.prefix.as_deref(), Some("fs"));
 
         let _ = std::fs::remove_file(&file_path);
     }

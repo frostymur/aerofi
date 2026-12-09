@@ -444,9 +444,24 @@ the mode will show an empty list"
     }
 
     /// Re-run the fuzzy match for the current query and rebuild `filtered`.
-    // `cx` is retained for script-session routing (the `@aerofi.prefix` work
-    // routes a typed prefix into a script's rofi session); unused until then.
-    pub(super) fn refilter(&mut self, _cx: Option<&mut Context<Self>>) {
+    /// Re-rank the filtered list for the current query. When `cx` is
+    /// available and the query matches a live-search script's
+    /// `@aerofi.prefix` (e.g. `f `), route into that script's rofi session
+    /// instead of filtering the main list — type-to-route.
+    pub(super) fn refilter(&mut self, cx: Option<&mut Context<Self>>) {
+        // Type-to-route into a live-search script's session. Guarded so an
+        // in-flight or open session is never re-entered; skipped when the
+        // query has no space (a prefix always needs a trailing space).
+        if let Some(cx) = cx
+            && self.rofi_session.is_none()
+            && self.query.contains(' ')
+            && let Some((idx, initial_query)) = self.prefix_route(&self.query)
+        {
+            let target = self.all[idx].clone();
+            self.start_rofi_session(&target, vec![initial_query], cx);
+            return;
+        }
+
         // A new query changes every row's highlight ranges; drop the memo.
         self.highlight_cache.borrow_mut().clear();
 
@@ -466,6 +481,32 @@ the mode will show an empty list"
         }
         // A new query re-ranks the list, so start at the top.
         self.list.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    /// Find a live-search (rofi-mode) script whose `@aerofi.prefix` matches
+    /// the query, for type-to-route. The prefix must be followed by a space;
+    /// the returned string is the query text after it (the script's initial
+    /// live-search query). Among matches, the longest prefix wins.
+    pub(super) fn prefix_route(&self, query: &str) -> Option<(usize, String)> {
+        let mut best: Option<(usize, String, usize)> = None;
+        for (i, t) in self.all.iter().enumerate() {
+            let Target::Script { metatags, mode, .. } = t else {
+                continue;
+            };
+            if *mode != ScriptMode::Rofi {
+                continue;
+            }
+            let Some(pfx) = &metatags.prefix else {
+                continue;
+            };
+            let Some(rest) = query.strip_prefix(&format!("{pfx} ")) else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|b| pfx.len() > b.2) {
+                best = Some((i, rest.to_string(), pfx.len()));
+            }
+        }
+        best.map(|(i, q, _)| (i, q))
     }
 
     /// Called when the window is hidden.  Drops decoded GPU texture

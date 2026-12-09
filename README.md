@@ -176,6 +176,7 @@ Turn any Bash, Python, Node.js, or Swift script into a dynamic macOS mini-app wi
 - **Pango Markup Formatting**: Full support for rich colors, bold text, and badges (`<span foreground="#7aa2f7" weight="bold">Title</span>`).
 - **Multi-Selection & Actions**: Interactive multi-select with `Tab`, batch deletion with `Ctrl+D`, and custom keybindings.
 - **Instant Live Updates**: Update lists, badges, and search prompts dynamically without restarting the script.
+- **Live Sources & Routing Prefixes**: A `rofi` script can keep its own list in its process and re-filter as you type (`\0live-search`); give it an `@aerofi.prefix` (e.g. `f`) and type `f ` in the main box to jump straight into it.
 
 ```bash
 #!/usr/bin/env bash
@@ -197,6 +198,7 @@ Real-world scripts available in [`examples/scripts/`](examples/scripts/):
 - **[`full-output.sh`](examples/scripts/full-output.sh)** — Markdown viewer rendering formatted GitHub Flavored Markdown inside the launcher
 - **[`compact.sh`](examples/scripts/compact.sh)** — Progress tracking with non-blocking floating toast status indicators
 - **[`silent.sh`](examples/scripts/silent.sh)** — Background automation with completion notification toasts
+- **[`file-search.sh`](examples/scripts/file-search.sh)** — Live file search; the roster stays in the script's process, and typing `f ` routes straight in via `@aerofi.prefix`
 
 Copy any script to `~/.config/aerofi/scripts/` to use it immediately.
 

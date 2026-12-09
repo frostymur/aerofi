@@ -269,6 +269,63 @@ Fields in the event line (separated by `\x1f`, prefixed with the field name and 
 
 ---
 
+## Live Sources & Routing Prefixes
+
+A `rofi`-mode script becomes a **live source**: it stays open and re-filters its
+own list as you type. Combine that with a **routing prefix** and you get a fast,
+rofi/dmenu-style "type a prefix, search a source" workflow — with the data kept
+in the script's process so aerofi's memory stays flat.
+
+### Live search (`\0live-search`)
+
+Emit this control line once, before your first row:
+
+````
+\0live-search true
+````
+
+Aerofi then sends a `change` event on every keystroke (see *Receiving User
+Events* above):
+
+````
+\0change\x1f<query>
+````
+
+On each `change`, re-emit a fresh frame (your filtered rows + `\0flush`).
+Because the filtering happens *in the script*, aerofi only ever receives the
+small filtered frame — never the underlying dataset. See
+[`examples/scripts/file-search.sh`](../examples/scripts/file-search.sh) for a
+complete example: the roster is built once, then filtered in-process on each
+keystroke.
+
+### Routing prefixes (`@aerofi.prefix`)
+
+Give a live source a prefix to jump straight into it from the main box:
+
+````
+# @aerofi.prefix f
+````
+
+Typing the prefix **followed by a space** in the main search box routes directly
+into the script's rofi session — no need to find and select it in the list first:
+
+| You type   | What happens                                            |
+|------------|---------------------------------------------------------|
+| `f`        | Normal list filtering (no routing yet)                  |
+| `f `       | Opens the file-search session (empty initial query)     |
+| `f pdf`    | Opens the session with `pdf` as the initial query       |
+
+The text after the prefix is passed to the script as its first argument (`$1`),
+so a script can seed its initial query from it. Rules:
+
+- Only **`rofi`-mode** scripts can be routed to (they stay open).
+- The prefix must be followed by a space.
+- If several scripts match, the **longest** prefix wins.
+- The prefix is optional — a script without one is still reachable by name,
+  hotkey, or the `mode:` switcher.
+
+---
+
 ## Reference Implementations
 
 ### 1. Theme Switcher (`theme_switcher.py`)
