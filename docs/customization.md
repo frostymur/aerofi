@@ -110,7 +110,6 @@ ranking = "frecency"
 [sources]
 apps = true            # Applications from /Applications, /System/Applications, ~/Applications
 scripts = true         # Scripts from configured script directories
-system_settings = true # macOS System Settings panes (reserved)
 ```
 
 ### Runtime Source Filters (`[modes]`)

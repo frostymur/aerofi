@@ -52,7 +52,6 @@ watch_sources = true
 # Which target sources the launcher indexes.
 apps = true
 scripts = true
-system_settings = true
 
 # Named runtime source filters. Each mode is a comma-separated source
 # list: "apps", "scripts", "builtins", "all". While a mode is active, the
@@ -195,8 +194,6 @@ pub struct SourcesConfig {
     pub apps: bool,
     /// Shell scripts from the configured script folders.
     pub scripts: bool,
-    /// System settings entries (reserved for a later release).
-    pub system_settings: bool,
 }
 
 impl Default for SourcesConfig {
@@ -204,7 +201,6 @@ impl Default for SourcesConfig {
         Self {
             apps: true,
             scripts: true,
-            system_settings: true,
         }
     }
 }
