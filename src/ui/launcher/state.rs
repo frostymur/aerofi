@@ -487,7 +487,7 @@ the mode will show an empty list"
     /// the query, for type-to-route. The prefix must be followed by a space;
     /// the returned string is the query text after it (the script's initial
     /// live-search query). Among matches, the longest prefix wins.
-    fn prefix_route(&self, query: &str) -> Option<(usize, String)> {
+    pub(super) fn prefix_route(&self, query: &str) -> Option<(usize, String)> {
         let mut best: Option<(usize, String, usize)> = None;
         for (i, t) in self.all.iter().enumerate() {
             let Target::Script { metatags, mode, .. } = t else {
