@@ -137,7 +137,7 @@ impl Launcher {
                     return LauncherAction::None;
                 }
                 ("w", false, true, false) | ("backspace", false, false, true) => {
-                    let mut len = self.query.trim_end().rfind(' ').map(|i| i + 1).unwrap_or(0);
+                    let len = self.query.trim_end().rfind(' ').map(|i| i + 1).unwrap_or(0);
                     self.query.truncate(len);
                     self.refilter(cx);
                     self.selected = 0;

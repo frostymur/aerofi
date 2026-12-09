@@ -444,7 +444,9 @@ the mode will show an empty list"
     }
 
     /// Re-run the fuzzy match for the current query and rebuild `filtered`.
-    pub(super) fn refilter(&mut self, cx: Option<&mut Context<Self>>) {
+    // `cx` is retained for script-session routing (the `@aerofi.prefix` work
+    // routes a typed prefix into a script's rofi session); unused until then.
+    pub(super) fn refilter(&mut self, _cx: Option<&mut Context<Self>>) {
         // A new query changes every row's highlight ranges; drop the memo.
         self.highlight_cache.borrow_mut().clear();
 
