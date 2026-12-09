@@ -184,6 +184,158 @@ pub fn show_window() {
     appkit::show_application();
 }
 
+/// Show the launcher window right now (the one-shot entry point): the
+/// daemon path starts hidden, a one-shot must be visible immediately.
+/// Must run on the main thread.
+pub fn show_now() {
+    appkit::set_window_visible(true);
+    notify_show();
+    appkit::show_application();
+    request_render();
+}
+
+/// One job queued from the IPC accept thread to the main thread.
+struct IpcJob {
+    /// The parsed command.
+    cmd: crate::core::cli::IpcCommand,
+    /// The result is sent back to the accept thread, which writes the
+    /// wire reply.
+    reply: std::sync::mpsc::Sender<std::result::Result<(), String>>,
+}
+
+/// Start the CLI IPC socket: a second `aerofi` process (or a shell
+/// script) connects to control this daemon — toggle, show-mode,
+/// open-script.
+///
+/// The accept loop runs on a small dedicated thread (blocking socket I/O
+/// never touches the main thread); each parsed command is queued to a
+/// foreground-executor task, so the actual window/state work happens on
+/// the main thread — the same background-thread → channel → task pattern
+/// as the script search pumps. Must be called on the main thread after
+/// the launcher window exists.
+pub(crate) fn start_ipc(app: AsyncApp, view: Entity<Launcher>) {
+    use std::io::Write as _;
+    use std::os::unix::net::UnixListener;
+
+    let path = crate::core::cli::ipc_socket_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // A stale socket from a crashed run would refuse every connection.
+    let _ = std::fs::remove_file(&path);
+    let listener = match UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("aerofi: failed to bind IPC socket {}: {e}", path.display());
+            return;
+        }
+    };
+    eprintln!("aerofi: IPC socket at {}", path.display());
+
+    let (mut job_tx, mut job_rx) = futures::channel::mpsc::channel::<IpcJob>(4);
+    let spawned = std::thread::Builder::new()
+        .name("aerofi-ipc".to_string())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break; // accept failed — the daemon is done serving
+                };
+                let _ = stream.set_read_timeout(Some(crate::core::cli::IPC_TIMEOUT));
+                let Ok(Some(line)) =
+                    crate::core::cli::read_bounded_line(&stream, crate::core::cli::MAX_IPC_LINE)
+                else {
+                    continue; // closed before a command arrived
+                };
+                let Some(cmd) = crate::core::cli::IpcCommand::parse_line(&line) else {
+                    let _ = stream.write_all(b"error\x1fmalformed command\n");
+                    continue;
+                };
+                let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+                if job_tx
+                    .try_send(IpcJob {
+                        cmd,
+                        reply: reply_tx,
+                    })
+                    .is_err()
+                {
+                    break; // the main-thread task is gone (app quitting)
+                }
+                let reply = match reply_rx.recv_timeout(crate::core::cli::IPC_TIMEOUT) {
+                    Ok(Ok(())) => "ok\n".to_string(),
+                    Ok(Err(reason)) => format!("error\x1f{reason}\n"),
+                    Err(_) => "error\x1ftimeout\n".to_string(),
+                };
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("aerofi: failed to start IPC thread: {e}");
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+
+    // The closure clones the AsyncApp handle *before* the async block
+    // (the pattern in `sessions.rs`): the future owns the handle instead
+    // of borrowing the closure parameter across awaits.
+    app.spawn(move |async_app: &mut AsyncApp| {
+        let app_async = async_app.clone();
+        async move {
+            use futures::StreamExt;
+            while let Some(job) = job_rx.next().await {
+                let result = app_async.update(|cx| dispatch_ipc(&job.cmd, &view, cx));
+                let _ = job.reply.send(result);
+            }
+        }
+    })
+    .detach();
+}
+
+/// Run one IPC command on the main thread. Called from the IPC task, which
+/// the foreground executor polls on the main run loop — so the
+/// AppKit/window calls inside are legal.
+fn dispatch_ipc(
+    cmd: &crate::core::cli::IpcCommand,
+    view: &Entity<Launcher>,
+    cx: &mut App,
+) -> std::result::Result<(), String> {
+    use crate::core::cli::IpcCommand;
+    match cmd {
+        IpcCommand::Toggle => {
+            toggle();
+            Ok(())
+        }
+        IpcCommand::ShowMode(name) => {
+            let entered = view.update(cx, |launcher, cx| {
+                let entered = launcher.enter_mode(name, Some(cx));
+                cx.notify();
+                entered
+            });
+            if !entered {
+                return Err(format!("unknown mode {name:?}"));
+            }
+            if !is_visible() {
+                appkit::set_window_visible(true);
+                notify_show();
+                appkit::show_application();
+                request_render();
+            }
+            Ok(())
+        }
+        IpcCommand::OpenScript(name) => {
+            let target = view.update(cx, |launcher, _| launcher.find_target_by_name(name));
+            match target {
+                Some(target) => {
+                    launch_global_target(&target);
+                    Ok(())
+                }
+                None => Err(format!("unknown target {name:?}")),
+            }
+        }
+    }
+}
+
 /// Drop decoded GPU texture references held by the launcher so macOS can
 /// reclaim the memory while hidden.  Safe to call from any context that
 /// can reach the GPUI event loop (e.g. `view.update()`).

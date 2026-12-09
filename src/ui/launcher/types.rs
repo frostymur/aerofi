@@ -38,6 +38,10 @@ pub enum LauncherAction {
     CopyWithToast { text: String, toast: String },
     /// Run a shell command detached (action-menu custom entries).
     RunShell(String),
+    /// One-shot selection (pipe-in / `-e`): the item's text is the
+    /// process's answer. `perform_action` prints it to stdout and exits
+    /// 0, so the one-shot's stdout carries exactly the chosen line.
+    OneshotSelect(String),
 }
 
 /// GPUI styling for one markdown text block, precomputed once when the

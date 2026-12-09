@@ -173,6 +173,12 @@ pub struct Launcher {
     /// itself. Re-derived every `refilter` from the query text, so it
     /// cannot drift from the actual session state.
     pub(super) active_plugin: Option<std::sync::Arc<crate::core::plugin_manager::LoadedPlugin>>,
+    /// One-shot pipe-in session (CLI `-e` / piped stdin): the list is the
+    /// piped lines, not the scanned targets. Selecting an item prints its
+    /// text to stdout and exits 0; any hide (Escape, deactivation) exits 1
+    /// — the process *is* the interaction. Set via [`Self::enable_oneshot`]
+    /// before the window is shown; never set on the daemon path.
+    pub(super) oneshot: bool,
 }
 
 impl Launcher {
@@ -237,7 +243,35 @@ impl Launcher {
             mode_name: None,
             mode_mask: None,
             active_plugin: None,
+            oneshot: false,
         }
+    }
+
+    /// Switch on the one-shot pipe-in behaviour (see the `oneshot` field).
+    /// Called from `main` for the `-e` / piped-stdin entry, before the
+    /// window is shown.
+    pub(crate) fn enable_oneshot(&mut self) {
+        self.oneshot = true;
+    }
+
+    /// Find an indexed target by display name: exact match first, then
+    /// case-insensitive. Resolves the CLI's `aerofi <script-name>` (IPC).
+    pub(crate) fn find_target_by_name(&self, name: &str) -> Option<Target> {
+        if let Some(t) = self.all.iter().find(|t| t.name() == name) {
+            return Some(t.clone());
+        }
+        self.all
+            .iter()
+            .find(|t| t.name().eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
+    /// Enter a named mode from outside the keystroke path (CLI IPC over
+    /// the socket): a `[modes]` filter or a plugin session. Returns
+    /// whether the mode was valid (the current mode is kept when it
+    /// isn't). See [`Self::activate_mode`].
+    pub(crate) fn enter_mode(&mut self, name: &str, cx: Option<&mut Context<Self>>) -> bool {
+        self.activate_mode(name, cx)
     }
 
     /// Build the cached GPUI fonts (root, input bar, list element) from the
@@ -390,22 +424,20 @@ plugin loaded — it will never appear in the Cmd+. cycle"
             self.mode_name.as_deref(),
         );
         match next {
-            Some(name) => self.activate_mode(&name, cx),
+            Some(name) => {
+                self.activate_mode(&name, cx);
+            }
             None => self.clear_mode(),
         }
     }
 
     /// Switch to the named mode: a `[modes]` source filter, or — when no
     /// such filter exists — a loaded plugin by name, entering its
-    /// session. Unknown or source-less modes warn and leave the current
-    /// mode.
-    /// Switch to the named mode: a `[modes]` source filter, or — when no
-    /// such filter exists — a loaded plugin by name, entering its
     /// session. `all` (any case) clears back to every source, unless the
     /// user defined a mode named `all` in some case — that mode wins and
     /// is activated instead. Unknown or source-less modes warn and leave
-    /// the current mode.
-    pub(super) fn activate_mode(&mut self, name: &str, cx: Option<&mut Context<Self>>) {
+    /// the current mode. Returns whether a mode was actually entered.
+    pub(super) fn activate_mode(&mut self, name: &str, cx: Option<&mut Context<Self>>) -> bool {
         if name.eq_ignore_ascii_case("all") {
             // A user-defined mode named "all" in any case wins over the
             // reset; activate it by its exact key.
@@ -416,28 +448,25 @@ plugin loaded — it will never appear in the Cmd+. cycle"
                 .find(|k| k.eq_ignore_ascii_case("all"))
                 .cloned();
             match named {
-                Some(k) if k != name => {
-                    self.activate_mode(&k, cx);
-                    return;
-                }
+                Some(k) if k != name => return self.activate_mode(&k, cx),
                 Some(_) => {} // exact key: fall through to the normal lookup
                 None => {
                     self.clear_mode();
-                    return;
+                    return true;
                 }
             }
         }
         if let Some(value) = self.app_config.modes.get(name) {
             let Some(mask) = Self::parse_mode_list(value) else {
                 eprintln!("aerofi: warning: mode {name:?} resolves to no sources");
-                return;
+                return false;
             };
             self.mode_name = Some(gpui::SharedString::from(name.to_string()));
             self.mode_mask = Some(mask);
             self.query.clear();
             self.refilter(cx);
             self.selected = 0;
-            return;
+            return true;
         }
         if let Some(plugin) = self.plugin_manager.find_by_name(name) {
             // A plugin without a prefix has no query-router session to
@@ -448,16 +477,17 @@ plugin loaded — it will never appear in the Cmd+. cycle"
                     "aerofi: warning: plugin {name:?} has no prefix and \
 cannot be entered as a mode"
                 );
-                return;
+                return false;
             }
             let prefix = plugin.prefix.clone();
             self.open_plugin(cx, &prefix);
-            return;
+            return true;
         }
         eprintln!(
             "aerofi: warning: unknown mode {name:?} (not in [modes] and \
 no plugin by that name)"
         );
+        false
     }
 
     /// Back to all sources (clearing the query, like any mode switch).
@@ -521,7 +551,12 @@ no plugin by that name)"
         // A new query changes every row's highlight ranges; drop the memo.
         self.highlight_cache.borrow_mut().clear();
 
-        if let Some((plugin, remainder)) = self.plugin_manager.match_prefix(&self.query) {
+        // One-shot: the list is the piped lines, full stop — never route
+        // a typed query into a plugin session (it would append plugin rows
+        // and could spawn the plugin process for a transient list).
+        if !self.oneshot
+            && let Some((plugin, remainder)) = self.plugin_manager.match_prefix(&self.query)
+        {
             let remainder = remainder.to_string();
             // The session is live: remember the plugin so the input bar
             // can hide the prefix anchor from the displayed text.
@@ -613,6 +648,14 @@ no plugin by that name)"
     /// references held by `filtered` Targets so macOS can reclaim the
     /// memory while the launcher is not on screen.
     pub fn on_hide(&mut self) {
+        // One-shot: any hide is a cancel (Escape, deactivation, ...) —
+        // the process is the interaction, so exit before the cleanup
+        // below; nothing in it matters to a terminating process.
+        if self.oneshot {
+            std::process::exit(crate::core::cli::rofi_exit_code(
+                crate::core::cli::Outcome::Cancelled,
+            ));
+        }
         self.filtered.clear();
         // A still-running script can't be resumed after hide, so revert
         // to search.  A finished full-output view preserves its blocks so
@@ -764,6 +807,12 @@ no plugin by that name)"
     /// Run a target: built-in actions act in place, apps open and scripts
     /// run asynchronously via `LauncherAction::ExecuteScript`.
     pub(super) fn execute_item(&mut self, item: &Target, new_instance: bool) -> LauncherAction {
+        // One-shot: selecting an item is the whole interaction — report
+        // its text as the process's answer (see `perform_action`'s
+        // OneshotSelect arm) instead of executing it.
+        if self.oneshot {
+            return LauncherAction::OneshotSelect(item.name().to_string());
+        }
         match item {
             Target::Builtin {
                 action: BuiltinAction::ReloadConfig,
@@ -1014,6 +1063,15 @@ no plugin by that name)"
                 cx.notify();
                 crate::ui::window::hide();
             }
+            LauncherAction::OneshotSelect(text) => {
+                // The one-shot's stdout is the selection channel: nothing
+                // else may be printed to it. Print, flush, exit 0.
+                println!("{text}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                std::process::exit(crate::core::cli::rofi_exit_code(
+                    crate::core::cli::Outcome::Selected,
+                ));
+            }
         }
     }
 
@@ -1115,6 +1173,11 @@ no plugin by that name)"
     /// prefix. Called from `window::open_plugin` (a global hotkey) and
     /// from the `plugin:` / `mode:` button actions.
     pub(crate) fn open_plugin(&mut self, cx: Option<&mut Context<Self>>, prefix: &str) {
+        // One-shot: entering a plugin session would print a trace line to
+        // stdout and corrupt the selection channel.
+        if self.oneshot {
+            return;
+        }
         match &self.state {
             LauncherState::RofiMode { .. } => {
                 // May hide the window again (a session launched from a

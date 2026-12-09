@@ -1,6 +1,7 @@
 //! Pure business logic: target parsing, directory indexing, fuzzy search,
 //! execution. Knows nothing about GPUI or platform FFI.
 
+pub mod cli;
 pub mod config;
 pub mod executor;
 pub mod fit;
