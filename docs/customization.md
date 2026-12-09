@@ -46,8 +46,7 @@ On first launch, aerofi automatically creates the following layout under `~/.con
 ~/.config/aerofi/
 ├── config.toml         # Primary application configuration
 ├── scripts/            # User scripts & Raycast-compatible commands
-├── themes/             # Custom theme definitions (.toml)
-└── plugins/            # Native dynamic C ABI plugins (.dylib)
+└── themes/             # Custom theme definitions (.toml)
 ```
 
 ---
@@ -121,41 +120,24 @@ what it *lists* at runtime — no config edit or restart, so setups that keep
 Each mode is a comma-separated source list (`apps`, `scripts`, `builtins`,
 `all`); while a mode is active only those sources are shown.
 
-**Any loaded plugin name is also a mode**, with no config entry: `mode:`
-targets, Cmd+. cycling, and button actions all fall through to the plugin
-and enter its interactive session. The plugin's prefix is applied and
-*hidden* automatically — the input box shows only your query, an empty
-box requests the plugin's default results, and backspace/word-delete
-guards protect the prefix anchor. Escape, Enter-reset, or clearing the
-query exits the session.
-
 ```toml
 [modes]
 scripts = "scripts,builtins"
 dev     = "apps,scripts"
-plugins = "file-search"   # reserved: which loaded plugins join the Cmd+. cycle
 ```
 
 Switching:
 
-- **Cmd+.** cycles `All → each mode (alphabetical) → each gated plugin → All`
+- **Cmd+.** cycles `All → each mode (alphabetical) → All`
 - **Theme buttons** with `action = "mode:<name>"` (a button can carry its
   own `hotkey`), e.g. a sidebar of mode tabs. `mode:all` switches back to
   every source (a mode you named `all`, in any case, wins over the reset — its key becomes the badge label).
 
-**The reserved `plugins` key** controls which loaded plugins are *cycle
-stops*: `plugins = "file-search"` (comma-separated names) limits the
-cycle to those plugins, `plugins = "all"` (or omitting the key) keeps
-every loaded plugin in the cycle, and `plugins = ""` removes all plugin
-stops. The gate affects only the Cmd+. cycle — a gated-out plugin is
-still reachable by its typed prefix or a `mode:<name>` button. Names
-that match no loaded plugin warn at startup.
-
 The current mode is always shown as a small badge in the input bar:
-the active filter or plugin session's name, or **All** when no mode
+the active filter's name, or **All** when no mode
 is active (so the input bar's label slot is never empty). Unknown source names are warned about at startup and
 skipped; a mode that resolves to no sources shows an empty list; an
-unknown mode name (not in `[modes]`, not a plugin) warns and is ignored.
+unknown mode name (not in `[modes]`) warns and is ignored.
 ### Action Menus (`Cmd+K`, `[actions]`)
 
 `Cmd+K` opens an action menu for the **highlighted row** — a transient
@@ -167,7 +149,7 @@ open.
 Built-in actions (all on by default for both target kinds): **Reveal
 in Finder** (`open -R`), **Copy Path** (clipboard + toast), and
 **New Window** — apps: the smart-launch path; scripts: open the script
-in Terminal. Built-in and plugin rows get no menu. "Reveal" and custom
+in Terminal. Built-in and dynamic rows get no menu. "Reveal" and custom
 commands run detached so a slow shell or Finder never blocks the
 launcher.
 
@@ -189,8 +171,8 @@ reveal = false
 
 ### Live Source Watching (`watch_sources`)
 
-With `[general] watch_sources = true` (default) the application, script,
-and plugin directories are watched via FSEvents, so new/removed items
+With `[general] watch_sources = true` (default) the application and script
+directories are watched via FSEvents, so new/removed items
 appear without a reload:
 
 - **Apps** — `/Applications`, `/System/Applications` (+ `Utilities/`),
@@ -198,15 +180,12 @@ appear without a reload:
   (minus `[apps] ignore_dirs`); a freshly installed app shows up, and
   icons are extracted on first appearance (disk-cached)
 - **Scripts** — `[scripts] dirs`
-- **Plugins** — the two plugin directories; a dropped-in `.dylib` loads
-  (its `activate` runs) and a removed one stops being offered (the
-  per-path cache keeps the old library in memory until a restart)
 
 The watch set follows the config specs: a source disabled in `[sources]`
 contributes no watched paths, and `Cmd+R` re-derives the set after a
 config change. Changes while the window is hidden are applied on the next
 show (no main-thread wake). One FSEvents stream and one dispatcher task
-serve all three — no per-source cost.
+serve both — no per-source cost.
 
 ### Script Directories
 ```toml
@@ -301,10 +280,6 @@ toggle = "opt+space"
 # re-register them. Each entry directly launches its target without opening
 # the search UI.
 "opt+c" = "Clipboard History"
-# A plugin name instead of a target: opens the launcher directly in that
-# plugin's mode (prefix pre-filled), so a plugin is one hotkey away —
-# rofi-style mode hotkeys without typing.
-"opt+f" = "file-search"
 ```
 
 ### Custom Keys (Rofi Mode)
@@ -542,7 +517,7 @@ highlight_matches = true             # Highlight the query's matched characters 
 # scrollbar_position = "right"       # "right" (default) or "left"
 # scrollbar_visible = true           # Set false to hide entirely
 
-# Category Badge Styling ("Script", "Application", "Plugin")
+# Category Badge Styling ("Script", "Application", "Aerofi", "Dynamic")
 [listview.category_badge]
 show = true
 color = "$subtle"
@@ -647,7 +622,7 @@ urgent = "#f7768e"
 
 **`[element] show_path`** (default `false`): renders the target's full
 path on a second line under the name — `/Applications/…` for apps, the
-file path for scripts; built-in and plugin rows render a blank line so
+file path for scripts; built-in and dynamic rows render a blank line so
 all rows keep the uniform height. One formula for every row (and for
 the Cmd+K action menu, which shows the path under each action so you
 can verify the target), so the `auto_height` window sizes to the
@@ -765,7 +740,7 @@ gap = 4.0
 > By default a button **closes** the launcher after running its action (`close` defaults to `true`). Set `close = false` on a button to keep the launcher open — handy for actions like toggling a widget or copying, where you want to stay put. It applies to both clicks and the button's `hotkey`.
 
 > [!NOTE]
-> Besides a plain target name, `action` accepts special prefixes: `command:<shell>` (run a shell command detached), `target:`/`run:`/`script:<name>` (run the named target), `plugin:<name>` (open the launcher in that plugin's mode — the window always stays open, `close` is ignored), and `mode:<name>` (switch to a `[modes]` source filter, or a loaded plugin by name — the window always stays open, `close` is ignored).
+> Besides a plain target name, `action` accepts special prefixes: `command:<shell>` (run a shell command detached), `target:`/`run:`/`script:<name>` (run the named target), and `mode:<name>` (switch to a `[modes]` source filter — the window always stays open, `close` is ignored).
 
 ### Widget State: `visible_when` & `selected_when`
 
@@ -777,7 +752,7 @@ accepted ones):
 
 | key | values | meaning |
 |---|---|---|
-| `mode` | any `[modes]` key, any loaded plugin name, or `all` | the active mode (`all` = no mode) |
+| `mode` | any `[modes]` key, or `all` | the active mode (`all` = no mode) |
 | `query` | `empty`, `nonempty` | whether the input has text |
 | `list` | `empty`, `nonempty` | whether the results list has rows |
 
@@ -822,4 +797,3 @@ color = "$surface"
 
 1. **Keep `max_results` around 20–30**: Ensures near-zero memory allocation during fuzzy filtering.
 2. **Use Frosted Glass Blur Judiciously**: Real-time macOS blur is highly optimized on Apple Silicon Metal, but setting `window.blur = false` is available for pure minimum-power setups.
-3. **Power-user option: `.dylib` Plugins for Large Datasets**: For advanced integrations that index tens of thousands of items (e.g. Spotlight or database queries), aerofi provides a native C ABI `.dylib` plugin system ([docs/plugins.md](plugins.md)). Plugins are built from source and placed in `~/.config/aerofi/plugins/`; the example plugins in `examples/plugins/` serve as API demos.

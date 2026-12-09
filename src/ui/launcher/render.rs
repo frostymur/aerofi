@@ -91,7 +91,7 @@ impl Render for Launcher {
                         .clone()
                         .map(|m| m.to_string())
                         .unwrap_or_else(|| "all".into()),
-                    query_empty: self.display_query().is_empty(),
+                    query_empty: self.query.is_empty(),
                 };
                 let list_viewport = list_height(&t, &fit_state);
                 (
@@ -614,7 +614,7 @@ impl Launcher {
             let mut row = div().flex().flex_row().items_center().gap_1().w_full();
             // Mode indicator badge — rofi-style, shown left of the
             // placeholder/query text. Always visible: the active filter or
-            // plugin name, "All" when no mode is active, so the label slot
+            // "All" when no mode is active, so the label slot
             // never reads empty.
             let badge_label: String = match &self.state {
                 // The action menu shows where the actions are aimed at.
@@ -640,9 +640,7 @@ impl Launcher {
                     .text_color(rgba(Self::color(&ib.placeholder_color)))
                     .child(badge_label),
             );
-            // Plugin sessions hide their prefix anchor: the box shows
-            // only the query sent to the plugin.
-            let display = self.display_query();
+            let display = &self.query;
             if display.is_empty() {
                 row = row.child(
                     div()
@@ -2893,7 +2891,7 @@ impl Launcher {
         };
         // `show_path`: the full path on a second line under the name.
         // Only targets that have a path render it (apps/scripts); the
-        // row's fixed height keeps builtins/plugin rows uniform.
+        // row's fixed height keeps builtin/dynamic rows uniform.
         if el.show_path
             && let Some(path) = item.path()
         {

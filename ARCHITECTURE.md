@@ -4,8 +4,7 @@ This document is the source of truth for how aerofi is shaped and why.
 
 ## System layers
 
-The launcher is a single crate (the repo is a Cargo workspace that also holds the
-`aerofi-plugin-api` C ABI crate and the example plugins), organized by concern:
+The launcher is a single crate, organized by concern:
 
 ```
 src/
@@ -15,10 +14,10 @@ src/
 │   ├── toast_window.rs  # Compact & silent script status notifications (floating toast)
 │   ├── execute.rs       # Script execution routing by mode (silent, compact, inline, fullOutput, pipe, gui)
 │   └── launcher/        # state (controller + modes), keystrokes, rescans,
-│                        # sessions (Rofi/plugin + pumps), render (widgets,
+│                        # sessions (Rofi + pumps), render (widgets,
 │                        # custom widgets, GUI mode), fit tests in core/fit
 ├── core/                # Data models, config & execution engine (GPUI-free except the main-thread App handle for daemons)
-│   ├── item.rs          # Target (App/Script/Builtin/PluginItem), ScriptMode, metadata parsing
+│   ├── item.rs          # Target (App/Script/Builtin/DynamicItem), ScriptMode, metadata parsing
 │   ├── config.rs        # AppConfig loader (~/.config/aerofi/config.toml) & defaults
 │   ├── scanner.rs       # Directory indexing: /Applications* + configured script folders
 │   ├── executor.rs      # Launching targets (open, interpreter commands, pbcopy)
@@ -31,8 +30,7 @@ src/
 │   ├── search.rs        # Zero-allocation Nucleo fuzzy matcher & frecency ranker
 │   ├── theme.rs         # Theme configuration parser, alpha channels & palette resolver
 │   ├── widget.rs        # Widget tree definition and validation
-│   ├── scheduler.rs     # refreshTime daemon: re-runs inline scripts on a timer
-│   └── plugin_manager.rs # C ABI plugin loading, prefix routing & lifecycle
+│   └── scheduler.rs     # refreshTime daemon: re-runs inline scripts on a timer
 └── sys/                 # System calls (macOS-only)
     ├── carbon.rs        # Carbon RegisterEventHotKey global hotkey bindings
     ├── appkit.rs        # NSWindow/NSApplication FFI (chrome, transparency, show/hide)
@@ -40,9 +38,7 @@ src/
     └── icons.rs         # Native macOS .app icon extraction
 ```
 
-**Rationale:** the launcher itself is a single crate, keeping its build simple;
-the workspace additionally exposes the small `aerofi-plugin-api` crate so
-plugins can be compiled against the C ABI. The layering (core → ui → sys)
+**Rationale:** the launcher itself is a single crate, keeping its build simple. The layering (core → ui → sys)
 enforces separation of concerns *within* the launcher crate: `core` and
 `sys` have **zero imports of `ui`**, and `core` is GPUI-free except for the
 two sanctioned seams — daemons (`scheduler`, `fs_watcher`) take a
@@ -108,10 +104,6 @@ We do **not** build a React/TypeScript extension runtime, and we do not attempt 
 
 - Windows/Linux support.
 - A settings GUI panel — config stays a hand-edited `config.toml` for v1.
-- Any heavy JavaScript/React plugin extension runtime (we support native C ABI plugins instead, see below).
+- Any heavy JavaScript/React extension runtime.
 - AeroSpace/yabai-native quick actions — genuinely valuable, but not part of the core daemon; when it happens, it should be scripts shelling out to the `aerospace` CLI, not a special-cased integration.
-
-## Native Plugins (C ABI)
-
-Aerofi supports a dynamic plugin system via C ABI (`.dylib`). Plugins are isolated, compiled shared libraries loaded at runtime. This allows developers to extend Aerofi with complex features (file search, window management) using Rust, C, Swift, or Zig without recompiling the core launcher, while preserving the strict zero-overhead performance requirements. The plugin's `activate` function is strictly non-blocking and must execute any heavy workloads in a background thread to maintain the 120 FPS UI loop.
 

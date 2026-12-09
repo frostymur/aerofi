@@ -10,8 +10,8 @@
 //! The cache persists across restarts, so AppKit is only called once per
 //! application build.
 //!
-//! User image files (script `@aerofi.icon` paths and plugin item icons)
-//! are additionally downscaled to bounded-size thumbnails under
+//! User image files (script `@aerofi.icon` paths) are additionally
+//! downscaled to bounded-size thumbnails under
 
 use crate::core::item::Target;
 use std::fs;
@@ -279,7 +279,7 @@ fn thumb_dir() -> &'static PathBuf {
     })
 }
 
-/// FNV-1a 64-bit — stable across runs and processes, unlike the standard
+/// FNV-1a 64-bit — stable across runs and processes.
 /// library's per-process keyed hasher. Used only as a cache key.
 fn fnv1a(s: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -288,17 +288,6 @@ fn fnv1a(s: &str) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
-}
-
-/// Expand a leading `~` to the user's home directory (standalone copy so
-/// this module stays independent of the UI helpers).
-fn expand_home(p: &str) -> String {
-    if let Some(rest) = p.strip_prefix('~')
-        && let Some(home) = dirs::home_dir()
-    {
-        return home.join(rest).to_string_lossy().into_owned();
-    }
-    p.to_string()
 }
 
 /// Return the path of a cached, downscaled (≤ 128 px) TIFF thumbnail for
@@ -385,29 +374,6 @@ fn prune_thumbs() {
     }
 }
 
-/// Replace every plugin item icon that is a full-resolution image path
-/// with its cached thumbnail path, so rendering never decodes the original
-/// file. Items whose thumbnail cannot be produced get a generic glyph.
-/// Call this on a worker thread (first use decodes the source image).
-pub fn thumbnail_image_icons(items: &mut [Target]) {
-    for item in items.iter_mut() {
-        let Target::PluginItem { icon, .. } = item else {
-            continue;
-        };
-        let Some(icon) = icon else {
-            continue;
-        };
-        if !icon.starts_with('/') && !icon.starts_with('~') {
-            continue;
-        }
-        let resolved = expand_home(icon);
-        match thumbnail_for(Path::new(&resolved)) {
-            Some(path) => *icon = path.to_string_lossy().into_owned(),
-            None => *icon = "🖼️".into(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,44 +457,5 @@ mod tests {
     #[test]
     fn thumbnail_missing_file_is_none() {
         assert!(thumbnail_for(Path::new("/nonexistent/aerofi-test.png")).is_none());
-    }
-
-    #[test]
-    fn plugin_icons_replaced_with_thumbnails() {
-        let dir = std::env::temp_dir().join(format!("aerofi-thumb-test2-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("photo.png");
-        write_test_image(&src, 200, 200);
-
-        let mut items = vec![
-            Target::PluginItem {
-                name: "photo.png".into(),
-                subtitle: None,
-                icon: Some(src.to_string_lossy().into_owned().into()),
-                plugin_id: "a".into(),
-                plugin_name: "file-search".into(),
-            },
-            Target::PluginItem {
-                name: "notes.txt".into(),
-                subtitle: None,
-                icon: Some("📝".into()),
-                plugin_id: "b".into(),
-                plugin_name: "file-search".into(),
-            },
-            Target::PluginItem {
-                name: "gone.png".into(),
-                subtitle: None,
-                icon: Some("/nonexistent/gone.png".into()),
-                plugin_id: "c".into(),
-                plugin_name: "file-search".into(),
-            },
-        ];
-
-        thumbnail_image_icons(&mut items);
-
-        assert!(items[0].icon().unwrap().ends_with(".tiff"));
-        assert_eq!(items[1].icon().unwrap(), "📝");
-        assert_eq!(items[2].icon().unwrap(), "🖼️");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

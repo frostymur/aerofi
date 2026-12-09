@@ -65,7 +65,7 @@ matching = "fuzzy"
 # Default: "frecency"
 ranking = "frecency"
 
-# Watch the application, script, and plugin directories for filesystem
+# Watch the application and script directories for filesystem
 # changes so new/removed items appear without a reload (applies after a
 # restart). A source disabled in [sources] below is never watched.
 # Type: Boolean
@@ -100,25 +100,15 @@ system_settings = true
 # source list: "apps", "scripts", "builtins", "all".
 # While a mode is active only those sources are listed.
 #
-# Any loaded plugin name is also a mode (no config entry needed): it
-# enters that plugin's interactive session with its prefix applied —
-# and hidden — automatically, the input box holding only your query.
-#
 # Switching:
-#   - Cmd+. cycles All -> each mode -> each gated plugin -> All
+#   - Cmd+. cycles All -> each mode -> All
 #   - theme button: action = "mode:<name>" (optionally with its own hotkey)
 #
 # Unknown source names are warned about at startup and skipped.
-#
-# The reserved key `plugins` selects which loaded plugins are cycle
-# stops: comma-separated names, "all" (or no key) = every loaded
-# plugin, "" = no plugin stops. It does not affect the typed-prefix or
-# mode:<name> entry points.
 # Example:
 # [modes]
 # scripts = "scripts,builtins"
 # dev     = "apps,scripts"
-# plugins = "file-search"
 
 
 # ------------------------------------------------------------------------------

@@ -8,7 +8,7 @@
 //! <key> == <value>
 //!
 //!   key:    mode | query | list
-//!   mode:   any mode or plugin name, or `all` (the unfiltered state)
+//!   mode:   any [modes] name, or `all` (the unfiltered state)
 //!   query:  empty | nonempty
 //!   list:   empty | nonempty
 //! ```
@@ -41,7 +41,7 @@
 /// The state a condition compares against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateKey {
-    /// The active mode label: a `[modes]` key, a plugin name, or
+    /// The active mode label: a `[modes]` key, or
     /// `all` when no mode is active.
     Mode,
     /// Whether the input query is empty.
@@ -128,7 +128,7 @@ mod tests {
         // A mode key with a space needs quotes.
         let c = parse_condition("mode == 'my mode'").unwrap();
         assert_eq!(c.value, "my mode");
-        // Plugin names with dashes work unquoted.
+        // Names with dashes work unquoted.
         let c = parse_condition("mode == file-search").unwrap();
         assert!(c.eval("file-search", false, false));
         // `all` is just the unfiltered label.

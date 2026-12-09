@@ -25,7 +25,7 @@
 
 <div align="center">
 <video src="https://github.com/user-attachments/assets/86c5589b-b48e-42b3-9c22-341308eb0811" autoplay loop muted playsinline width="820"></video>
-  <p><em>Recorded demo showing instant search, theming with custom theme_switcher script, clipboard manager script, and native file search plugin</em></p>
+  <p><em>Recorded demo showing instant search, theming with custom theme_switcher script, and a clipboard manager script</em></p>
 </div>
 
 ---
@@ -42,7 +42,6 @@ Aerofi is a modern modal launcher designed for speed-obsessed macOS users. It br
 - Declarative widget engine (custom headers, footers, action buttons, status pills)
 - TOML theming: `$palette` tokens, frosted glass blur, fonts, modular `imports` to mix palettes and layouts
 - Dynamic Window Shell — the window resizes itself to fit the active preset
-- Native C ABI plugins ([docs](docs/plugins.md), Rust/C/C++/Swift)
 - Fuzzy / prefix / glob matching, frecency or lexical ranking, pinned items
 - Global hotkeys via the Carbon API — no Accessibility permissions
 - GitHub Flavored Markdown rendering inside the launcher
@@ -232,7 +231,7 @@ runs natively on macOS instead of through a Linux translation stack:
 | `Shift+Enter` | Launcher | Open a new window of a running app (AppleScript, `open -n` fallback) |
 | `Cmd+K` | Launcher | Action menu for the highlighted row (Reveal in Finder, Copy Path, New Window, custom) |
 | `Cmd+R` | Launcher | Reload configuration and rescan sources |
-| `Cmd+.` | Launcher | Cycle runtime mode (`[modes]` + loaded plugins): All → each mode → each plugin → All |
+| `Cmd+.` | Launcher | Cycle runtime mode (`[modes]`): All → each mode → All |
 | `Escape` | Launcher | Close aerofi window / Clear search |
 | `Tab` | Rofi Mode | Toggle multi-selection checkbox |
 | `Ctrl+D` | Rofi Mode | Secondary action (e.g. delete item) |
@@ -250,17 +249,15 @@ without activating the app).
 **Filtering sources at runtime.** Define named source filters in
 `[modes]` (e.g. `scripts = "scripts,builtins"`) and cycle them with
 `Cmd+.` or theme buttons using `action = "mode:<name>"` — the active mode
-shows as a badge in the input bar. Any loaded plugin name is also a mode:
-its session opens with the prefix applied and hidden, so the input box
-holds only your query. Useful for script-heavy setups instead of
-hand-editing `[sources]`. See [Customization — Runtime Source
+shows as a badge in the input bar. Useful for script-heavy setups instead
+of hand-editing `[sources]`. See [Customization — Runtime Source
 Filters](./docs/customization.md#runtime-source-filters-modes).
 
 ---
 
 ## Getting Help
 
-- **Documentation**: [docs/](./docs/README.md) — config schema, scripting & Rofi protocol, multi-step guides, and plugin development
+- **Documentation**: [docs/](./docs/README.md) — config schema, scripting & Rofi protocol, and multi-step guides
 - **Examples**: [examples/scripts/](./examples/scripts/) for working scripts
 - **Issues**: [GitHub Issues](https://github.com/frostymur/aerofi/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/frostymur/aerofi/discussions)

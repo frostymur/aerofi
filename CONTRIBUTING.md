@@ -52,7 +52,7 @@ discipline" → two-sides rule), and config behavior is pinned per key.
 ```
 
 **Types:** `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `perf`, `ci`
-**Scopes:** `ui`, `core`, `sys`, `search`, `indexer`, `config`, `hotkey`, `theme`, `widgets`, `scripts`, `plugin`, `ci` (workflows, hooks, release tooling)
+**Scopes:** `ui`, `core`, `sys`, `search`, `indexer`, `config`, `hotkey`, `theme`, `widgets`, `scripts`, `ci` (workflows, hooks, release tooling)
 
 Examples:
 

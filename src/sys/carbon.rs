@@ -68,14 +68,11 @@ const HOTKEY_SIGNATURE: OSType = 0x41_45_52_46; // 'AERF'
 const HOTKEY_ID: u32 = 1; // Option+Space toggle
 const GLOBAL_BASE_ID: u32 = 2; // configured global target shortcuts
 
-/// What a global shortcut runs: a plain target, or a plugin (the launcher
-/// opens directly in the plugin's mode, prefix pre-filled).
+/// What a global shortcut runs: an indexed target.
 #[derive(Clone)]
 pub enum GlobalTarget {
     /// An application, script, or built-in target.
     Target(Target),
-    /// A dynamic plugin: the launcher's query is filled with this prefix.
-    Plugin(String),
 }
 
 /// What a global hotkey pressed; the UI registers a handler for these
@@ -133,21 +130,14 @@ pub struct GlobalBinding {
     pub label: String,
 }
 
-/// Resolve a `[bindings.global]` name: first against the indexed targets
-/// (apps, scripts, builtins), then against the loaded plugins. Targets win
-/// on a name clash.
-pub fn resolve_global_target(
-    name: &str,
-    targets: &[Target],
-    plugins: &[std::sync::Arc<crate::core::plugin_manager::LoadedPlugin>],
-) -> Option<GlobalTarget> {
-    if let Some(target) = targets.iter().find(|t| t.name() == name).cloned() {
-        return Some(GlobalTarget::Target(target));
-    }
-    plugins
+/// Resolve a `[bindings.global]` name against the indexed targets
+/// (apps, scripts, builtins).
+pub fn resolve_global_target(name: &str, targets: &[Target]) -> Option<GlobalTarget> {
+    targets
         .iter()
-        .find(|p| p.name == name)
-        .map(|p| GlobalTarget::Plugin(p.prefix.clone()))
+        .find(|t| t.name() == name)
+        .cloned()
+        .map(GlobalTarget::Target)
 }
 
 type EventHandlerProcPtr = unsafe extern "C" fn(
@@ -437,16 +427,15 @@ mod tests {
     }
 
     #[test]
-    fn resolve_global_target_prefers_targets() {
+    fn resolve_global_target_finds_indexed_targets() {
         let targets = vec![Target::reload_config()];
-        // A target name resolves to the plain target. (The plugin branch
-        // needs a loaded dylib and is covered by the manual smoke test.)
+        // A target name resolves to the plain target.
         assert!(matches!(
-            resolve_global_target("Reload Configuration", &targets, &[]),
+            resolve_global_target("Reload Configuration", &targets),
             Some(GlobalTarget::Target(_))
         ));
-        assert!(resolve_global_target("Nope", &targets, &[]).is_none());
-        assert!(resolve_global_target("Reload Configuration", &[], &[]).is_none());
+        assert!(resolve_global_target("Nope", &targets).is_none());
+        assert!(resolve_global_target("Reload Configuration", &[]).is_none());
     }
 
     #[test]
