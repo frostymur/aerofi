@@ -1,9 +1,5 @@
 [workspace]
-members = [
-  "aerofi-plugin-api",
-  "examples/plugins/web_search",
-  "examples/plugins/file_search",
-]
+members = []
 
 # Shared version so `cargo release` renders {{version}} in the bump commit
 # message (without it the workspace commit template has no version variable).
@@ -28,10 +24,6 @@ gpui_platform = { package = "gpui_ce_platform", version = "0.1.0", features = [
 
 # Fuzzy search
 nucleo-matcher = "0.3"
-
-# Dynamic Plugins
-libloading = "0.8"
-aerofi-plugin-api = { path = "aerofi-plugin-api", version = "0.1.0" }
 
 # Markdown parsing for full-output script results (MIT/Apache-2.0, no deps)
 pulldown-cmark = { version = "0.13", default-features = false }

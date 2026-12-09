@@ -1,19 +1,18 @@
-//! Live source watching: rescan application, script, and plugin
-//! directories on filesystem changes so new/removed items appear without a
-//! manual reload (Cmd+R).
+//! Live source watching: rescan application and script directories on
+//! filesystem changes so new/removed items appear without a manual reload
+//! (Cmd+R).
 //!
 //! The watch set is derived from the config specs, not hard-coded:
 //! apps get the standard macOS bundle dirs plus `[apps] extra_dirs` /
-//! `extra_apps` (minus `ignore_dirs`), scripts get `[scripts] dirs`, and
-//! plugins get the two plugin directories. A source disabled in `[sources]`
-//! contributes no watched dirs at all. [`reconcile`] re-derives the set
-//! after every config reload.
+//! `extra_apps` (minus `ignore_dirs`), and scripts get `[scripts] dirs`.
+//! A source disabled in `[sources]` contributes no watched dirs at all.
+//! [`reconcile`] re-derives the set after every config reload.
 //!
 //! Threading model mirrors `scheduler`: one std thread (the `notify`
 //! FSEvents runner) plus a single app-scoped dispatcher task on the
 //! foreground executor — no smol thread pool (initializing it costs
-//! ~8 threads × 2 MB). All three source kinds share one FSEvents stream
-//! and one dispatcher task; watching more paths costs nothing extra.
+//! ~8 threads × 2 MB). Both source kinds share one FSEvents stream and
+//! one dispatcher task; watching more paths costs nothing extra.
 //!
 //! Changes that arrive while the window is hidden never wake the main
 //! thread: the event callback parks them in per-kind [`PENDING`] flags
@@ -42,11 +41,10 @@ const IDLE: Duration = Duration::from_secs(3600);
 pub enum SourceKind {
     Apps = 0,
     Scripts = 1,
-    Plugins = 2,
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 3] = [Self::Apps, Self::Scripts, Self::Plugins];
+    pub const ALL: [Self; 2] = [Self::Apps, Self::Scripts];
 
     fn index(self) -> usize {
         self as usize
@@ -77,19 +75,14 @@ static KIND_DIRS: LazyLock<Mutex<Vec<(PathBuf, SourceKind)>>> =
 /// "A folder changed while the window was hidden" flags, one per
 /// [`SourceKind`]. Set by the notify callback (non-main thread), drained
 /// by `Launcher::on_show` (main thread).
-static PENDING: [AtomicBool; 3] = [
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-    AtomicBool::new(false),
-];
+static PENDING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
-/// Drain the pending-rescan flags. Returns `(apps, scripts, plugins)`.
+/// Drain the pending-rescan flags. Returns `(apps, scripts)`.
 /// Must be called on the main thread (e.g. from `on_show`).
-pub fn take_pending() -> (bool, bool, bool) {
+pub fn take_pending() -> (bool, bool) {
     (
         PENDING[SourceKind::Apps.index()].swap(false, Ordering::Relaxed),
         PENDING[SourceKind::Scripts.index()].swap(false, Ordering::Relaxed),
-        PENDING[SourceKind::Plugins.index()].swap(false, Ordering::Relaxed),
     )
 }
 
@@ -108,10 +101,9 @@ pub fn notify_visibility(visible: bool) {
 
 /// The watched paths for the given source kind, per the config specs:
 /// apps (standard bundle dirs + `[apps] extra_dirs`/`extra_apps`),
-/// scripts (`[scripts] dirs`), plugins (the plugin directories). A source
-/// disabled in `[sources]` yields nothing. Missing paths are still
-/// returned: `set_watched` skips them silently when they don't exist
-/// (e.g. the secondary plugin dir on machines that only use one).
+/// scripts (`[scripts] dirs`). A source disabled in `[sources]` yields
+/// nothing. Missing paths are still returned: `set_watched` skips them
+/// silently when they don't exist (e.g. a configured dir not yet created).
 pub fn watch_dirs_for(kind: SourceKind, config: &crate::core::config::AppConfig) -> Vec<PathBuf> {
     match kind {
         SourceKind::Apps => crate::core::scanner::app_watch_dirs(config),
@@ -121,7 +113,6 @@ pub fn watch_dirs_for(kind: SourceKind, config: &crate::core::config::AppConfig)
             }
             config.expanded_script_dirs()
         }
-        SourceKind::Plugins => crate::core::plugin_manager::PluginManager::plugin_dirs(),
     }
 }
 
@@ -240,7 +231,7 @@ pub fn start(
             use futures::{FutureExt, StreamExt};
             let mut visible = crate::sys::appkit::window_visible();
             // Per-kind dirty bits, coalesced by one shared timer.
-            let mut dirty = [false; 3];
+            let mut dirty = [false; 2];
             let mut next = IDLE;
             loop {
                 if visible {
@@ -294,8 +285,8 @@ pub fn start(
 }
 
 /// Apply a rescan for one source kind to the launcher. The rescans are
-/// cheap (a couple of `read_dir` passes; icon extraction is disk-cached
-/// and plugin loading is path-cached); the notify is gated on visibility
+/// cheap (a couple of `read_dir` passes; icon extraction is disk-cached);
+/// the notify is gated on visibility
 /// so a race with a hide never renders a frame nobody looks at.
 fn rescan(
     apply_change: &mut dyn FnMut(SourceKind, &mut gpui::App),
@@ -327,9 +318,8 @@ fn set_watched(watcher: &mut RecommendedWatcher, dirs: &[(PathBuf, SourceKind)])
         .filter(|(dir, kind)| !current.contains(&(dir.clone(), *kind)))
         .collect();
     for (dir, kind) in to_add {
-        // Missing dirs are normal for the secondary plugin directory
-        // (only one of the two may exist on a machine) — skip them
-        // quietly; a present-but-unwatchable dir is a real problem.
+        // Missing dirs are skipped quietly (a configured dir may not
+        // exist yet); a present-but-unwatchable dir is a real problem.
         if !dir.exists() {
             continue;
         }

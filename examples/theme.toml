@@ -254,7 +254,7 @@ empty_text_color = "$subtle"
 # Type: Boolean (Optional)
 # require_input = false
 
-# Category Badge Styling ("Script", "Application", "Plugin")
+# Category Badge Styling ("Script", "Application", "Aerofi", "Dynamic")
 [listview.category_badge]
 show = true
 color = "$subtle"

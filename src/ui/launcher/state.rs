@@ -17,7 +17,7 @@ use crate::core::search::SearchIndex;
 use crate::core::theme::ThemeConfig;
 use crate::core::widget::WidgetRegistry;
 
-use super::sessions::{LiveSearchPump, PluginSearchPump, PluginSearchRequest};
+use super::sessions::LiveSearchPump;
 use super::types::{LauncherAction, LauncherState, MdStyled};
 
 /// Pango parse result for a Rofi row: the plain text plus the highlight
@@ -109,18 +109,8 @@ pub struct Launcher {
     /// (it should always match once the deferred resize lands), reveal
     /// anyway so the window can never be left invisible.
     pub(super) reveal_wait_frames: u32,
-    /// Manager for dynamic `.dylib` plugins.
-    pub(super) plugin_manager: crate::core::plugin_manager::PluginManager,
-    /// Plugin search worker (started lazily on the first plugin query).
-    pub(super) plugin_search: Option<PluginSearchPump>,
-    /// Generation of the newest plugin search; results for older
-    /// generations are dropped (superseded by a newer query, or invalidated
-    /// by leaving plugin mode / a reload / a hide).
-    pub(super) plugin_gen: u64,
     /// Pending background icon-extraction task (startup), if any.
     pub(super) icon_task: Option<gpui::Task<()>>,
-    /// Number of base items (apps/scripts/builtins). Plugin items are appended after this.
-    pub(super) base_count: usize,
     /// Set to `true` after a config/theme reload so the next `render()` call
     /// re-centers the window *after* `window.resize()` has been applied.
     pub(super) needs_center: bool,
@@ -167,12 +157,6 @@ pub struct Launcher {
     /// Mask resolved from `mode_name`'s config value, kept so `refilter`
     /// doesn't re-parse the mode list on every keystroke.
     pub(super) mode_mask: Option<SourceMask>,
-    /// Plugin entered via hotkey / `plugin:` / `mode:` (or by typing its
-    /// prefix). While set, the input box shows only the query remainder
-    /// after the prefix and the backspace guards below protect the prefix
-    /// itself. Re-derived every `refilter` from the query text, so it
-    /// cannot drift from the actual session state.
-    pub(super) active_plugin: Option<std::sync::Arc<crate::core::plugin_manager::LoadedPlugin>>,
     /// One-shot pipe-in session (CLI `-e` / piped stdin): the list is the
     /// piped lines, not the scanned targets. Selecting an item prints its
     /// text to stdout and exits 0; any hide (Escape, deactivation) exits 1
@@ -192,10 +176,7 @@ impl Launcher {
         let widget_registry = WidgetRegistry::from_theme(&theme.widgets);
         let button_hotkeys = widget_registry.button_hotkeys();
         let image_dims = super::helpers::collect_image_dims(&theme);
-        let base_count = all.len();
         Self::validate_modes(&app_config);
-        let plugin_manager = crate::core::plugin_manager::PluginManager::load_all();
-        Self::validate_cycle_plugins(&app_config, &plugin_manager);
         let font_fallbacks = super::helpers::font_fallback_families(&theme.font.fallback);
         let (root_font, inputbar_font, element_font_val, mono_font) =
             Self::build_fonts(&theme, &font_fallbacks);
@@ -225,11 +206,7 @@ impl Launcher {
             last_list_viewport_h: 0.0,
             button_hotkeys,
             rofi_session: None,
-            plugin_manager,
-            plugin_search: None,
-            plugin_gen: 0,
             icon_task: None,
-            base_count,
             needs_center: false,
             last_window_size: None,
             last_blur: None,
@@ -242,7 +219,6 @@ impl Launcher {
             pango_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
             mode_name: None,
             mode_mask: None,
-            active_plugin: None,
             oneshot: false,
         }
     }
@@ -267,9 +243,9 @@ impl Launcher {
     }
 
     /// Enter a named mode from outside the keystroke path (CLI IPC over
-    /// the socket): a `[modes]` filter or a plugin session. Returns
-    /// whether the mode was valid (the current mode is kept when it
-    /// isn't). See [`Self::activate_mode`].
+    /// the socket): a `[modes]` source filter. Returns whether the mode
+    /// was valid (the current mode is kept when it isn't). See
+    /// [`Self::activate_mode`].
     pub(crate) fn enter_mode(&mut self, name: &str, cx: Option<&mut Context<Self>>) -> bool {
         self.activate_mode(name, cx)
     }
@@ -336,7 +312,6 @@ impl Launcher {
             return;
         }
         self.query.clear();
-        self.active_plugin = None;
         self.refilter(None);
         self.selected = 0;
     }
@@ -363,8 +338,7 @@ impl Launcher {
                 if SourceMask::from_name(source).is_none() {
                     eprintln!(
                         "aerofi: warning: unknown source {source:?} in [modes].{name} \
-(available: apps, scripts, builtins, all — `plugins` is the reserved \
-cycle-gate key, not a source)"
+(available: apps, scripts, builtins, all)"
                     );
                 }
             }
@@ -377,52 +351,15 @@ the mode will show an empty list"
         }
     }
 
-    /// Warn when the `[modes] plugins` gate names a plugin that did not
-    /// load — otherwise a typo silently removes the stop from the cycle.
-    fn validate_cycle_plugins(config: &AppConfig, pm: &crate::core::plugin_manager::PluginManager) {
-        let Some(names) = &config.cycle_plugins else {
-            return;
-        };
-        for name in names {
-            if !pm.plugins.iter().any(|p| p.name == *name) {
-                eprintln!(
-                    "aerofi: warning: [modes] plugins lists {name:?} but no such \
-plugin loaded — it will never appear in the Cmd+. cycle"
-                );
-            }
-        }
-    }
-
     /// Cycle the active source filter: All -> each `[modes]` entry
-    /// (alphabetical, matching the config's deterministic order) -> each
-    /// loaded plugin (alphabetical) -> All. A plugin mode enters that
-    /// plugin's interactive session rather than applying a static filter.
+    /// (alphabetical, matching the config's deterministic order) -> All.
     /// Switching a mode starts from an empty query, like entering a new
     /// rofi mode.
     pub(super) fn cycle_mode(&mut self, cx: Option<&mut Context<Self>>) {
-        // One flat sequence: [modes] filters (BTreeMap = alphabetical)
-        // followed by the loaded plugins — the order and the mode→plugin
-        // handoff are computed by the pure, unit-tested helper.
+        // The BTreeMap gives the deterministic (alphabetical) order.
         let config_modes: Vec<String> = self.app_config.modes.keys().cloned().collect();
-        // The `[modes] plugins` gate restricts which loaded plugins
-        // appear as cycle stops (absent/"all" = every loaded plugin).
-        let plugin_modes: Vec<String> = self
-            .plugin_manager
-            .plugins
-            .iter()
-            .map(|p| p.name.clone())
-            .filter(|name| {
-                self.app_config
-                    .cycle_plugins
-                    .as_ref()
-                    .is_none_or(|allowed| allowed.iter().any(|a| a == name))
-            })
-            .collect();
-        let next = crate::core::config::next_mode_cycle_entry(
-            &config_modes,
-            &plugin_modes,
-            self.mode_name.as_deref(),
-        );
+        let next =
+            crate::core::config::next_mode_cycle_entry(&config_modes, self.mode_name.as_deref());
         match next {
             Some(name) => {
                 self.activate_mode(&name, cx);
@@ -431,12 +368,11 @@ plugin loaded — it will never appear in the Cmd+. cycle"
         }
     }
 
-    /// Switch to the named mode: a `[modes]` source filter, or — when no
-    /// such filter exists — a loaded plugin by name, entering its
-    /// session. `all` (any case) clears back to every source, unless the
-    /// user defined a mode named `all` in some case — that mode wins and
-    /// is activated instead. Unknown or source-less modes warn and leave
-    /// the current mode. Returns whether a mode was actually entered.
+    /// Switch to the named mode: a `[modes]` source filter. `all` (any
+    /// case) clears back to every source, unless the user defined a mode
+    /// named `all` in some case — that mode wins and is activated instead.
+    /// Unknown modes warn and leave the current mode. Returns whether a
+    /// mode was actually entered.
     pub(super) fn activate_mode(&mut self, name: &str, cx: Option<&mut Context<Self>>) -> bool {
         if name.eq_ignore_ascii_case("all") {
             // A user-defined mode named "all" in any case wins over the
@@ -468,25 +404,7 @@ plugin loaded — it will never appear in the Cmd+. cycle"
             self.selected = 0;
             return true;
         }
-        if let Some(plugin) = self.plugin_manager.find_by_name(name) {
-            // A plugin without a prefix has no query-router session to
-            // enter; entering a dead "mode" state would be worse than
-            // warning.
-            if plugin.prefix.is_empty() {
-                eprintln!(
-                    "aerofi: warning: plugin {name:?} has no prefix and \
-cannot be entered as a mode"
-                );
-                return false;
-            }
-            let prefix = plugin.prefix.clone();
-            self.open_plugin(cx, &prefix);
-            return true;
-        }
-        eprintln!(
-            "aerofi: warning: unknown mode {name:?} (not in [modes] and \
-no plugin by that name)"
-        );
+        eprintln!("aerofi: warning: unknown mode {name:?} (not in [modes])");
         false
     }
 
@@ -502,28 +420,7 @@ no plugin by that name)"
         self.selected = 0;
     }
 
-    /// Text shown in the input bar. In an active plugin session the
-    /// prefix is state, not user text, so only the query remainder is
-    /// displayed — an empty box means "show the plugin's default
-    /// results".
-    pub(super) fn display_query(&self) -> &str {
-        if let Some(p) = &self.active_plugin
-            && let Some(remainder) = self.query.strip_prefix(&p.prefix)
-        {
-            return remainder;
-        }
-        &self.query
-    }
-
     pub(super) fn backspace(&mut self, cx: Option<&mut Context<Self>>) {
-        // The plugin prefix is the session anchor, not user text: an
-        // active session with an empty remainder can't be backspaced
-        // into (it would corrupt the anchor). Clear/reset exits instead.
-        if let Some(p) = &self.active_plugin
-            && self.query == p.prefix
-        {
-            return;
-        }
         if self.query.pop().is_some() {
             self.refilter(cx);
             self.selected = 0;
@@ -551,91 +448,16 @@ no plugin by that name)"
         // A new query changes every row's highlight ranges; drop the memo.
         self.highlight_cache.borrow_mut().clear();
 
-        // One-shot: the list is the piped lines, full stop — never route
-        // a typed query into a plugin session (it would append plugin rows
-        // and could spawn the plugin process for a transient list).
-        if !self.oneshot
-            && let Some((plugin, remainder)) = self.plugin_manager.match_prefix(&self.query)
-        {
-            let remainder = remainder.to_string();
-            // The session is live: remember the plugin so the input bar
-            // can hide the prefix anchor from the displayed text.
-            self.active_plugin = Some(plugin.clone());
-
-            if let Some(cx) = cx {
-                // Keep the previous plugin rows (and the `filtered` pointing
-                // at them) until the debounced results replace them. Clearing
-                // the list for the ~90 ms + process round-trip left
-                // `filtered` briefly empty, and require_input themes then
-                // collapsed the window to the bar on every plugin keystroke
-                // — the "flicker". `filtered` stays valid because the old
-                // rows are not truncated here; the result-apply below swaps
-                // them in atomically.
-                if self.all.len() <= self.base_count {
-                    // First plugin query: no previous rows to keep — show
-                    // base app/script matches until the results arrive.
-                    self.search.search(
-                        &self.query,
-                        &self.all[..self.base_count],
-                        &self.history,
-                        self.app_config.general.matching,
-                        self.app_config.general.ranking,
-                        self.mode_mask,
-                        &mut self.filtered,
-                    );
-                    self.filtered.truncate(self.app_config.general.max_results);
-                }
-
-                // Hand the query to the single coalescing worker instead of
-                // spawning a thread + plugin process per typing pause. Only
-                // the newest request of a burst is ever executed, at most
-                // one process runs at a time, and superseded results are
-                // dropped by generation — no orphaned subprocesses.
-                if self.plugin_search.is_none() {
-                    self.plugin_search = Some(Self::start_plugin_search_pump(cx.entity(), cx));
-                }
-                self.plugin_gen = self.plugin_gen.wrapping_add(1);
-                let _ = self
-                    .plugin_search
-                    .as_mut()
-                    .expect("pump just started")
-                    .tx
-                    .send(PluginSearchRequest {
-                        generation: self.plugin_gen,
-                        plugin,
-                        remainder,
-                    });
-            } else {
-                // A synchronous query applies its result directly; invalidate
-                // anything still in flight on the async worker.
-                self.plugin_gen = self.plugin_gen.wrapping_add(1);
-                self.all.truncate(self.base_count);
-                let parsed = plugin.query_parsed(&remainder);
-                self.all.extend(parsed);
-
-                // For plugins, we don't fuzzy sort. We show exactly what the plugin returned in order.
-                self.filtered = (self.base_count..self.all.len()).collect();
-            }
-        } else {
-            // Left plugin mode: invalidate any pending async result.
-            self.active_plugin = None;
-            self.plugin_gen = self.plugin_gen.wrapping_add(1);
-            // Clear any previous plugin items and release excess capacity.
-            self.all.truncate(self.base_count);
-            if self.all.capacity() > self.base_count * 2 {
-                self.all.shrink_to(self.base_count);
-            }
-            self.search.search(
-                &self.query,
-                &self.all[..self.base_count],
-                &self.history,
-                self.app_config.general.matching,
-                self.app_config.general.ranking,
-                self.mode_mask,
-                &mut self.filtered,
-            );
-            self.filtered.truncate(self.app_config.general.max_results);
-        }
+        self.search.search(
+            &self.query,
+            &self.all,
+            &self.history,
+            self.app_config.general.matching,
+            self.app_config.general.ranking,
+            self.mode_mask,
+            &mut self.filtered,
+        );
+        self.filtered.truncate(self.app_config.general.max_results);
 
         if self.selected >= self.filtered.len() {
             self.selected = 0;
@@ -675,10 +497,6 @@ no plugin by that name)"
         // Stop the live-search pump thread (dropping the sender makes its
         // recv() return and the thread exits).
         self.rofi_live_search.take();
-        // Invalidate in-flight plugin searches: the next show re-filters
-        // synchronously, so a stale result arriving late must not overwrite
-        // the fresh state.
-        self.plugin_gen = self.plugin_gen.wrapping_add(1);
         // Drop the last session's memoized Pango parses (see `rofi_leave`).
         self.pango_cache.borrow_mut().clear();
         self.sticky_metatags = None;
@@ -726,15 +544,12 @@ no plugin by that name)"
         // Source-folder changes that arrived while the window was hidden
         // (the main thread was never woken for them); apply them before
         // the first frame so the list isn't stale.
-        let (apps, scripts, plugins) = crate::core::fs_watcher::take_pending();
+        let (apps, scripts) = crate::core::fs_watcher::take_pending();
         if apps {
             self.rescan_apps(None);
         }
         if scripts {
             self.rescan_scripts();
-        }
-        if plugins {
-            self.rescan_plugins();
         }
         self.refilter(None);
         // refilter() resets the scroll to the top, but the selection
@@ -867,18 +682,11 @@ no plugin by that name)"
                 self.history.record_launch(identifier);
                 LauncherAction::Hide
             }
-            Target::PluginItem {
-                plugin_name,
-                plugin_id,
-                ..
-            } => {
-                // For plugins, we call activate via the plugin manager.
-                // We'll return an action that handles this.
-                LauncherAction::ActivatePlugin {
-                    plugin_name: plugin_name.to_string(),
-                    plugin_id: plugin_id.to_string(),
-                    action_code: 0,
-                }
+            Target::DynamicItem { .. } => {
+                // A dynamic row (pipe-in) is never executed here: the
+                // one-shot path answers it with OneshotSelect, and the
+                // daemon path never lists dynamic rows.
+                LauncherAction::None
             }
         }
     }
@@ -911,16 +719,9 @@ no plugin by that name)"
                     ScriptMode::Rofi => LauncherAction::StartRofiSession(item.clone(), args),
                 }
             }
-            Target::Builtin { .. } | Target::App { .. } => LauncherAction::None,
-            Target::PluginItem {
-                plugin_name,
-                plugin_id,
-                ..
-            } => LauncherAction::ActivatePlugin {
-                plugin_name: plugin_name.to_string(),
-                plugin_id: plugin_id.to_string(),
-                action_code: 0,
-            },
+            Target::Builtin { .. } | Target::App { .. } | Target::DynamicItem { .. } => {
+                LauncherAction::None
+            }
         }
     }
 
@@ -990,24 +791,6 @@ no plugin by that name)"
                 let view = cx.entity();
                 crate::ui::execute::execute_script(cx, view, theme, target, args);
                 cx.notify();
-            }
-            LauncherAction::ActivatePlugin {
-                plugin_name,
-                plugin_id,
-                action_code,
-            } => {
-                if let Some(plugin) = self
-                    .plugin_manager
-                    .plugins
-                    .iter()
-                    .find(|p| p.name == plugin_name)
-                    && plugin.activate(&plugin_id, action_code)
-                    && !stay_open
-                {
-                    self.on_hide();
-                    cx.notify();
-                    crate::ui::window::hide();
-                }
             }
             LauncherAction::RevealInFinder(path) => {
                 crate::core::executor::reveal_in_finder(&path);
@@ -1167,45 +950,6 @@ no plugin by that name)"
         }
     }
 
-    /// Open a plugin by prefix: reset any transient state (Rofi session,
-    /// full output, argument input) and put the launcher in the plugin's
-    /// query mode — the same state the user would reach by typing the
-    /// prefix. Called from `window::open_plugin` (a global hotkey) and
-    /// from the `plugin:` / `mode:` button actions.
-    pub(crate) fn open_plugin(&mut self, cx: Option<&mut Context<Self>>, prefix: &str) {
-        // One-shot: entering a plugin session would print a trace line to
-        // stdout and corrupt the selection channel.
-        if self.oneshot {
-            return;
-        }
-        match &self.state {
-            LauncherState::RofiMode { .. } => {
-                // May hide the window again (a session launched from a
-                // hidden hotkey); the caller re-shows it if needed.
-                self.rofi_leave();
-            }
-            _ => {
-                self.back_from_full_output();
-                if !matches!(self.state, LauncherState::Search) {
-                    // ArgumentInput / Confirming: drop the transient dialog.
-                    self.state = LauncherState::Search;
-                }
-            }
-        }
-        self.query = prefix.to_string();
-        // A session opened from outside is a mode too: show the plugin's
-        // name in the input-bar badge and lift any static source filter.
-        let plugin = self.plugin_manager.match_prefix(prefix).map(|(p, _)| p);
-        if let Some(p) = &plugin {
-            self.mode_name = Some(gpui::SharedString::from(p.name.clone()));
-        }
-        self.mode_mask = None;
-        self.active_plugin = plugin;
-        self.refilter(cx);
-        self.selected = 0;
-        println!("aerofi: opened plugin mode (prefix: {prefix:?})");
-    }
-
     /// Execute an action triggered by a custom button widget. If rendered
     /// inside a list item row, `row_item` is provided to allow contextual
     /// actions like "run", "edit", or "copy".
@@ -1262,27 +1006,9 @@ no plugin by that name)"
             return;
         }
 
-        // Open a plugin by name. The launcher is the plugin's UI, so the
-        // window stays open regardless of the button's `close` attribute.
-        if let Some(plugin_name) = trimmed.strip_prefix("plugin:") {
-            let plugin_name = plugin_name.trim();
-            match self.plugin_manager.find_by_name(plugin_name) {
-                Some(plugin) => {
-                    self.open_plugin(Some(&mut *cx), &plugin.prefix);
-                    cx.notify();
-                }
-                None => eprintln!("aerofi: warning: button plugin not found: {plugin_name}"),
-            }
-            return;
-        }
-
-        // Switch to a named source filter ([modes]). Like plugin:, the
-        // launcher is its own UI, so the window stays open regardless of
-        // the button's `close` attribute.
-        // Switch to a named mode: a `[modes]` source filter, or a loaded
-        // plugin by name (entering its session). Like plugin:, the
-        // launcher is its own UI, so the window stays open regardless of
-        // the button's `close` attribute.
+        // Switch to a named mode: a `[modes]` source filter. The launcher
+        // is its own UI, so the window stays open regardless of the
+        // button's `close` attribute.
         if let Some(mode_name) = trimmed.strip_prefix("mode:") {
             let mode_name = mode_name.trim().to_string();
             self.activate_mode(&mode_name, Some(&mut *cx));

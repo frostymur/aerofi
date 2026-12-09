@@ -7,14 +7,13 @@
 #   [mainbox]
 #   children = ["mode_bar", "InputBar", "ListView"]
 #
-# The bar shows one button per [modes] filter (and any loaded plugin
-# whose name matches a button's `mode:` action). The active mode is
+# The bar shows one button per [modes] filter. The active mode is
 # highlighted via selected_when — see the "Widget state" section of
 # docs/customization.md.
 #
 # To match YOUR setup: rename the mode keys to your [modes] keys,
-# delete buttons you don't need, and add one per plugin you load:
-#   action = "mode:file-search"   (the plugin's registered name)
+# delete buttons you don't need, and add one per mode you define:
+#   action = "mode:<your-mode-key>"
 # ==============================================================================
 
 [widgets.mode_bar]

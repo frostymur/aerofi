@@ -138,10 +138,6 @@ impl Launcher {
                 }
                 ("w", false, true, false) | ("backspace", false, false, true) => {
                     let mut len = self.query.trim_end().rfind(' ').map(|i| i + 1).unwrap_or(0);
-                    // Never cut into the plugin session anchor prefix.
-                    if let Some(p) = &self.active_plugin {
-                        len = len.max(p.prefix.len());
-                    }
                     self.query.truncate(len);
                     self.refilter(cx);
                     self.selected = 0;
@@ -160,9 +156,9 @@ impl Launcher {
                     return LauncherAction::None;
                 }
                 // Cmd+. cycles the active source filter ([modes]):
-                // All -> each [modes] entry -> each plugin -> All.
-                // Cmd+K opens the action menu for the highlighted row
-                // (apps/scripts get built-in actions; see core::item).
+                // All -> each [modes] entry -> All. Cmd+K opens the action
+                // menu for the highlighted row (apps/scripts get built-in
+                // actions; see core::item).
                 ("k", true, false, false) => {
                     let Some(item) = self.selected_item() else {
                         return LauncherAction::None;

@@ -68,8 +68,8 @@ pub struct SearchFit {
     /// Screen width the window `Dimension` resolves against (needed to
     /// measure `w_full` images, whose rendered width is the container's).
     pub screen_w: f32,
-    /// Active mode label for `visible_when` predicates — a `[modes]` key
-    /// or plugin name, `all` when unfiltered.
+    /// Active mode label for `visible_when` predicates — a `[modes]`
+    /// key, `all` when unfiltered.
     pub mode: String,
     /// Whether the (display) query is empty — the `query` predicate.
     pub query_empty: bool,

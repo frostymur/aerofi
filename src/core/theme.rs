@@ -757,8 +757,8 @@ pub struct ElementConfig {
     pub description_color: Option<String>,
     pub show_icons: bool,
     /// Show the target's full path on a second line under the name
-    /// (apps: bundle path, scripts: file path; builtins/plugins have none
-    /// and render a blank line so rows stay uniform). Off by default.
+    /// (apps: bundle path, scripts: file path; builtins/dynamic rows have
+    /// none and render a blank line so rows stay uniform). Off by default.
     #[serde(default)]
     pub show_path: bool,
     /// Render right-side preview rows (scripts that emit preview data) in

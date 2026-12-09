@@ -1054,89 +1054,6 @@ impl Launcher {
         }
     }
 
-    /// Spawn the plugin search worker thread and return its control handle.
-    /// The thread exits when the returned `PluginSearchPump` is dropped
-    /// (its sender half), mirroring [`Self::start_live_search_pump`].
-    pub(super) fn start_plugin_search_pump(
-        view: gpui::Entity<Launcher>,
-        cx: &mut Context<Self>,
-    ) -> PluginSearchPump {
-        let (query_tx, query_rx) = mpsc::channel::<PluginSearchRequest>();
-        // The worker is a plain OS thread (it blocks on the channel and runs
-        // plugin subprocesses), so it can't hold GPUI handles; finished
-        // results are handed to a GPUI-side task over this channel. Dropping
-        // `result_tx` (when the worker exits) ends the task.
-        let (mut result_tx, mut result_rx) =
-            futures::channel::mpsc::channel::<PluginSearchApply>(8);
-
-        let _ = std::thread::Builder::new()
-            .name("aerofi-plugin-search".to_string())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                // Coalesce to the newest request: block for the first one,
-                // then absorb anything newer within the 90 ms typing-pause
-                // window. Only the latest query of a burst is ever executed,
-                // so at most one plugin subprocess runs at a time and none
-                // is left orphaned with a result nobody applies.
-                let debounce = Duration::from_millis(90);
-                loop {
-                    let req = match query_rx.recv() {
-                        Ok(req) => req,
-                        Err(_) => break, // handle dropped
-                    };
-                    let mut req = req;
-                    let deadline = Instant::now() + debounce;
-                    while let Ok(later) =
-                        query_rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    {
-                        req = later;
-                    }
-
-                    let mut parsed = req.plugin.query_parsed(&req.remainder);
-                    // Swap full-resolution image paths for bounded
-                    // thumbnails before the rows hit the renderer (first use
-                    // decodes here, off the main thread).
-                    crate::sys::icons::thumbnail_image_icons(&mut parsed);
-                    if result_tx
-                        .try_send(PluginSearchApply {
-                            generation: req.generation,
-                            parsed,
-                        })
-                        .is_err()
-                    {
-                        break; // GPUI side is gone
-                    }
-                }
-            });
-
-        let cx_async = cx.to_async();
-        cx.spawn(move |_, _: &mut gpui::AsyncApp| async move {
-            while let Ok(apply) = result_rx.recv().await {
-                cx_async.update(|cx| {
-                    view.update(cx, |launcher, cx| {
-                        // Drop superseded or invalidated results (a newer
-                        // query was enqueued, or the search state was reset
-                        // by leaving plugin mode / a reload / a hide).
-                        if apply.generation != launcher.plugin_gen {
-                            return;
-                        }
-                        launcher.all.truncate(launcher.base_count);
-                        launcher.all.extend(apply.parsed);
-                        launcher.filtered = (launcher.base_count..launcher.all.len()).collect();
-                        if launcher.selected >= launcher.filtered.len() {
-                            launcher.selected = 0;
-                        }
-                        launcher.list.scroll_to_item(0, ScrollStrategy::Top);
-                        cx.notify();
-                    });
-                });
-            }
-        })
-        .detach();
-
-        PluginSearchPump { tx: query_tx }
-    }
-
     /// Send a selection event to the script, then drain its output (a
     /// preview-only frame: `\0keep-rows` + preview commands).
     fn send_event_and_drain(
@@ -1332,29 +1249,4 @@ struct LiveSearchApply {
     session: Arc<Mutex<RofiSession>>,
     /// `true` if a newer query was enqueued while this round was draining.
     stale: bool,
-}
-
-/// Handle for the single plugin search worker thread.
-///
-/// Dropping the value (with the `Launcher`) drops the sender half, which
-/// makes the worker's `recv()` return and the thread exit.
-pub(super) struct PluginSearchPump {
-    /// Sender half: each plugin query pushes a request.
-    pub(super) tx: mpsc::Sender<PluginSearchRequest>,
-}
-
-/// One enqueued plugin query, handed to the worker thread.
-pub(super) struct PluginSearchRequest {
-    /// `Launcher::plugin_gen` at enqueue time; the GPUI side drops results
-    /// for anything older.
-    pub(super) generation: u64,
-    pub(super) plugin: Arc<crate::core::plugin_manager::LoadedPlugin>,
-    pub(super) remainder: String,
-}
-
-/// One finished plugin search round, handed from the worker thread to the
-/// GPUI-side task that applies it on the main thread.
-struct PluginSearchApply {
-    generation: u64,
-    parsed: Vec<Target>,
 }

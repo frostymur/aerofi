@@ -112,10 +112,7 @@ fn main() {
 
     // Global target shortcuts (ADR 0002): resolve the configured combos to
     // keycodes and the named targets. Unknown combos/targets are skipped
-    // with a warning and never block startup. A name that is no target
-    // falls through to the loaded plugins (the launcher loads its own copy
-    // later; the OS caches the dylib, so the double dlopen is cheap).
-    let plugins = core::plugin_manager::PluginManager::load_all();
+    // with a warning and never block startup.
     let mut globals = Vec::new();
     for (combo, name) in &app_config.bindings.global {
         let Some((keycode, modifiers)) = sys::carbon::parse_combo(combo) else {
@@ -125,11 +122,8 @@ fn main() {
             );
             continue;
         };
-        let Some(target) = sys::carbon::resolve_global_target(name, &targets, &plugins.plugins)
-        else {
-            eprintln!(
-                "aerofi: warning: global shortcut {combo:?}: unknown target or plugin {name:?}"
-            );
+        let Some(target) = sys::carbon::resolve_global_target(name, &targets) else {
+            eprintln!("aerofi: warning: global shortcut {combo:?}: unknown target {name:?}");
             continue;
         };
         // Skip pipe-mode scripts: they copy to clipboard, no global hotkey needed.
@@ -214,8 +208,8 @@ fn main() {
                 }
             });
         });
-        // Watch the application, script, and plugin directories for live
-        // changes (new/removed items appear without a Cmd+R); disabled via
+        // Watch the application and script directories for live changes
+        // (new/removed items appear without a Cmd+R); disabled via
         // [general] watch_sources.
         if watch_sources {
             let watcher_view = view.clone();
@@ -225,7 +219,6 @@ fn main() {
                     match kind {
                         SourceKind::Apps => launcher.rescan_apps(Some(cx)),
                         SourceKind::Scripts => launcher.rescan_scripts(),
-                        SourceKind::Plugins => launcher.rescan_plugins(),
                     };
                     if crate::sys::appkit::window_visible() {
                         cx.notify();
@@ -266,9 +259,6 @@ fn main() {
                 HotkeyRequest::Toggle => ui::window::toggle(),
                 HotkeyRequest::GlobalTarget(GlobalTarget::Target(t)) => {
                     ui::window::launch_global_target(&t)
-                }
-                HotkeyRequest::GlobalTarget(GlobalTarget::Plugin(prefix)) => {
-                    ui::window::open_plugin(&prefix)
                 }
             }
         }));

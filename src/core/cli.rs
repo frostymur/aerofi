@@ -58,12 +58,6 @@ pub const MAX_IPC_LINE: usize = 1024;
 /// How long a CLI client (and the daemon's reply wait) gives the peer.
 pub const IPC_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The synthetic source name for one-shot list rows. The rows are
-/// `Target::PluginItem`s (the variant that carries free text without an
-/// on-disk path), but this name matches no loadable plugin, so the
-/// launcher's plugin routing can never mistake them for a real session.
-pub const PIPE_SOURCE: &str = "pipe-in";
-
 /// Usage block printed after a parse error (to stderr).
 pub const USAGE: &str = "\
 usage: aerofi [OPTIONS|COMMAND]
@@ -295,9 +289,9 @@ pub fn truncation_note(input: &PipedInput) -> Option<String> {
 
 /// Build the transient list items for a one-shot launch: one row per
 /// non-empty line, in pipe order, plus the truncation note when the input
-/// was cut. Rows are `Target::PluginItem`s (free text, no on-disk path);
-/// the one-shot session intercepts execution before any plugin dispatch
-/// happens, so the synthetic `plugin_name` is never routed.
+/// was cut. Rows are `Target::DynamicItem`s (free text, no on-disk path);
+/// the one-shot session intercepts selection before any execution path
+/// runs (see `Launcher::execute_item`), so the rows are never executed.
 pub fn pipe_targets(input: &PipedInput) -> Vec<Target> {
     let mut targets = Vec::with_capacity(input.lines.len() + 1);
     let mut index = 0usize;
@@ -306,22 +300,20 @@ pub fn pipe_targets(input: &PipedInput) -> Vec<Target> {
         if text.trim().is_empty() {
             continue;
         }
-        targets.push(Target::PluginItem {
+        targets.push(Target::DynamicItem {
             name: text.to_string(),
             subtitle: None,
             icon: None,
-            plugin_id: format!("pipe-{index}"),
-            plugin_name: PIPE_SOURCE.to_string(),
+            id: format!("pipe-{index}"),
         });
         index += 1;
     }
     if let Some(note) = truncation_note(input) {
-        targets.push(Target::PluginItem {
+        targets.push(Target::DynamicItem {
             name: note,
             subtitle: None,
             icon: None,
-            plugin_id: "pipe-truncated".to_string(),
-            plugin_name: PIPE_SOURCE.to_string(),
+            id: "pipe-truncated".to_string(),
         });
     }
     targets
@@ -334,7 +326,7 @@ pub fn pipe_targets(input: &PipedInput) -> Vec<Target> {
 pub enum IpcCommand {
     /// Show the launcher if hidden, hide it if visible.
     Toggle,
-    /// Open a named mode (a `[modes]` filter or a plugin).
+    /// Open a named `[modes]` filter on the running daemon.
     ShowMode(String),
     /// Trigger a named script/builtin by display name.
     OpenScript(String),
@@ -674,16 +666,10 @@ mod tests {
         let names: Vec<&str> = targets.iter().map(Target::name).collect();
         assert_eq!(names, vec!["a", "b", "c"]);
         for (i, t) in targets.iter().enumerate() {
-            let Target::PluginItem {
-                plugin_id,
-                plugin_name,
-                ..
-            } = t
-            else {
-                panic!("expected PluginItem, got {t:?}");
+            let Target::DynamicItem { id, .. } = t else {
+                panic!("expected DynamicItem, got {t:?}");
             };
-            assert_eq!(plugin_id, &format!("pipe-{i}"));
-            assert_eq!(plugin_name, PIPE_SOURCE);
+            assert_eq!(id, &format!("pipe-{i}"));
         }
     }
 

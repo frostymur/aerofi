@@ -152,10 +152,8 @@ pub fn scan_all(config: &AppConfig) -> Vec<Target> {
     targets
 }
 
-/// Replace the `Target::Script` entries of the base list (the first
-/// `base_count` items of `all`) with freshly scanned `new_scripts` and
-/// re-sort the base. Plugin rows beyond `base_count` are kept in place.
-/// Returns the new base count. Used by the script-folder watcher's rescan
+/// Replace the `Target::Script` entries of `all` with freshly scanned
+/// `new_scripts` and re-sort. Used by the script-folder watcher's rescan
 /// (`Launcher::rescan_scripts`).
 /// The application directories to watch for changes (the fs watcher's
 /// apps watch set), per the config specs: the standard macOS bundle dirs,
@@ -178,35 +176,19 @@ pub fn app_watch_dirs(config: &AppConfig) -> Vec<PathBuf> {
     dirs
 }
 
-pub(crate) fn replace_scripts(
-    all: &mut Vec<Target>,
-    base_count: usize,
-    new_scripts: Vec<Target>,
-) -> usize {
-    let plugin_tail: Vec<Target> = all.split_off(base_count);
+pub(crate) fn replace_scripts(all: &mut Vec<Target>, new_scripts: Vec<Target>) {
     all.retain(|t| !matches!(t, Target::Script { .. }));
     all.extend(new_scripts);
     sort_by_name(all);
-    let base = all.len();
-    all.extend(plugin_tail);
-    base
 }
 
-/// Replace the `Target::App` entries of the base list with freshly
-/// scanned `new_apps` and re-sort the base. Mirrors [`replace_scripts`];
-/// used by the fs watcher's rescan (`Launcher::rescan_apps`).
-pub(crate) fn replace_apps(
-    all: &mut Vec<Target>,
-    base_count: usize,
-    new_apps: Vec<Target>,
-) -> usize {
-    let plugin_tail: Vec<Target> = all.split_off(base_count);
+/// Replace the `Target::App` entries of `all` with freshly scanned
+/// `new_apps` and re-sort. Mirrors [`replace_scripts`]; used by the fs
+/// watcher's rescan (`Launcher::rescan_apps`).
+pub(crate) fn replace_apps(all: &mut Vec<Target>, new_apps: Vec<Target>) {
     all.retain(|t| !matches!(t, Target::App { .. }));
     all.extend(new_apps);
     sort_by_name(all);
-    let base = all.len();
-    all.extend(plugin_tail);
-    base
 }
 
 /// True when `name` matches `pattern`, case-insensitively. A pattern
@@ -323,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn replace_apps_swaps_apps_and_preserves_plugin_tail() {
+    fn replace_apps_swaps_apps_and_preserves_other_rows() {
         let temp = TempTestDir::new("apps");
         let old_app_dir = temp.path().join("Old.app");
         std::fs::create_dir_all(&old_app_dir).unwrap();
@@ -342,25 +324,16 @@ mod tests {
         std::fs::write(&script_path, "#!/bin/sh\necho hi\n").unwrap();
         let script = Target::script_from_file(&script_path).unwrap();
         let mut all = vec![old_app, script, Target::reload_config()];
-        all.push(Target::PluginItem {
-            name: "Plugin row".to_string(),
-            subtitle: None,
-            icon: None,
-            plugin_id: "1".to_string(),
-            plugin_name: "demo".to_string(),
-        });
-        let base = all.len() - 1;
 
-        let new_base = replace_apps(&mut all, base, vec![new_app]);
+        replace_apps(&mut all, vec![new_app]);
 
-        assert_eq!(new_base, base);
-        assert_eq!(all.len(), 4);
-        // The base is re-sorted (byte order: uppercase before lowercase).
+        assert_eq!(all.len(), 3);
+        // The list is re-sorted (byte order: uppercase before lowercase).
         assert_eq!(all[0].name(), "New");
         assert_eq!(all[1].name(), "Reload Configuration");
         assert_eq!(all[2].name(), "some-script");
-        // The plugin row beyond base_count survives untouched.
-        assert!(matches!(all[base], Target::PluginItem { .. }));
+        // The old app is gone; the script and builtin survive untouched.
+        assert!(!all.iter().any(|t| t.name() == "Old"));
     }
 
     #[test]
@@ -393,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn replace_scripts_swaps_scripts_and_preserves_plugin_tail() {
+    fn replace_scripts_swaps_scripts_and_preserves_other_rows() {
         let temp = TempTestDir::new("splice");
         let alpha = temp.path().join("alpha.sh");
         let beta = temp.path().join("beta.sh");
@@ -410,27 +383,18 @@ mod tests {
             Target::script_from_file(&alpha).unwrap(),
             Target::reload_config(),
         ];
-        all.push(Target::PluginItem {
-            name: "Plugin row".to_string(),
-            subtitle: None,
-            icon: None,
-            plugin_id: "1".to_string(),
-            plugin_name: "demo".to_string(),
-        });
-        let base_count = 3;
 
         // New scan after alpha.sh was deleted: only beta remains.
         std::fs::remove_file(&alpha).unwrap();
         let new_scripts = vec![Target::script_from_file(&beta).unwrap()];
-        let new_base = replace_scripts(&mut all, base_count, new_scripts);
+        replace_scripts(&mut all, new_scripts);
 
-        assert_eq!(new_base, 3);
-        assert_eq!(all.len(), 4);
-        // The base is re-sorted (byte order: uppercase before lowercase).
+        assert_eq!(all.len(), 3);
+        // The list is re-sorted (byte order: uppercase before lowercase).
         assert_eq!(all[0].name(), "Reload Configuration");
         assert_eq!(all[1].name(), "Zed");
         assert_eq!(all[2].name(), "beta");
-        // The plugin row beyond base_count survives untouched.
-        assert!(matches!(all[3], Target::PluginItem { .. }));
+        // The removed script is gone; the app and builtin survive.
+        assert!(!all.iter().any(|t| t.name() == "alpha"));
     }
 }

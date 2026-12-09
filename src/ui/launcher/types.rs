@@ -26,12 +26,6 @@ pub enum LauncherAction {
     },
     /// Start a Rofi-mode interactive script session.
     StartRofiSession(Target, Vec<String>),
-    /// Activate a dynamic plugin item.
-    ActivatePlugin {
-        plugin_name: String,
-        plugin_id: String,
-        action_code: u32,
-    },
     /// Reveal a path in Finder (action menu).
     RevealInFinder(std::path::PathBuf),
     /// Copy text to the clipboard, confirm with a silent toast, hide.

@@ -22,7 +22,6 @@ impl Launcher {
         let mut targets = crate::core::scanner::scan_all(&config);
         crate::sys::icons::extract_all(&mut targets);
         self.app_config = config;
-        self.base_count = targets.len();
         self.all = targets;
         // Reconcile inline-script daemons with the new target set (scripts
         // added/removed/re-intervalled by the reload).
@@ -31,33 +30,25 @@ impl Launcher {
         // `[scripts]`, `[apps]`, and `[sources]` may all have changed.
         crate::core::fs_watcher::reconcile(&self.app_config);
         self.search = SearchIndex::new(&self.app_config.aliases, &self.app_config.pinned);
-        self.plugin_manager = crate::core::plugin_manager::PluginManager::load_all();
-        // Re-resolve the active source filter against the reloaded
-        // Re-resolve the active mode against the reloaded config and
-        // plugin set. A [modes] filter survives if it still exists; a
-        // plugin mode ends with the query clear below (its session needs
-        // a query) — silently, since the name was never invalid.
+        // Re-resolve the active mode against the reloaded config.
+        // A [modes] filter survives if it still exists; a mode that is
+        // gone ends with the query clear below.
         if let Some(name) = self.mode_name.clone() {
             let name = name.to_string();
-            if self.plugin_manager.find_by_name(&name).is_some() {
-                self.mode_name = None;
-                self.mode_mask = None;
-            } else {
-                let mask = self
-                    .app_config
-                    .modes
-                    .get(&name)
-                    .and_then(|v| Self::parse_mode_list(v));
-                match mask {
-                    Some(m) => self.mode_mask = Some(m),
-                    None => {
-                        eprintln!(
-                            "aerofi: warning: mode {name:?} is gone or source-less \
+            let mask = self
+                .app_config
+                .modes
+                .get(&name)
+                .and_then(|v| Self::parse_mode_list(v));
+            match mask {
+                Some(m) => self.mode_mask = Some(m),
+                None => {
+                    eprintln!(
+                        "aerofi: warning: mode {name:?} is gone or source-less \
 after reload; showing all sources"
-                        );
-                        self.mode_name = None;
-                        self.mode_mask = None;
-                    }
+                    );
+                    self.mode_name = None;
+                    self.mode_mask = None;
                 }
             }
         }
@@ -126,8 +117,7 @@ after reload; showing all sources"
     pub(crate) fn rescan_scripts(&mut self) {
         let new_scripts = crate::core::scanner::scan_scripts(&self.app_config);
         let script_count = new_scripts.len();
-        self.base_count =
-            crate::core::scanner::replace_scripts(&mut self.all, self.base_count, new_scripts);
+        crate::core::scanner::replace_scripts(&mut self.all, new_scripts);
         // New/re-intervalled inline scripts get their daemons immediately.
         crate::core::scheduler::reconcile_daemons(&self.all);
         self.refilter(None);
@@ -153,8 +143,7 @@ after reload; showing all sources"
         }
         let new_apps = crate::core::scanner::scan_applications(&self.app_config);
         let app_count = new_apps.len();
-        self.base_count =
-            crate::core::scanner::replace_apps(&mut self.all, self.base_count, new_apps);
+        crate::core::scanner::replace_apps(&mut self.all, new_apps);
         // Icon extraction is disk-cached: an already-cached app costs one
         // metadata check, only genuinely new bundles hit AppKit. The
         // CPU-heavy downsample of new bundles must not block the main
@@ -177,39 +166,6 @@ after reload; showing all sources"
             self.selected = 0;
         }
         println!("aerofi: rescanned application folders ({app_count} app(s))");
-    }
-
-    /// Rescan the plugin directories after a change on disk (the fs
-    /// watcher).
-    ///
-    /// `load_all` reuses the per-path plugin cache, so an unchanged
-    /// `.dylib` keeps the same `LoadedPlugin` (and any live session
-    /// referencing it keeps working); only added/removed plugins change
-    /// the set. A plugin-mode that lost its plugin falls back to all
-    /// sources.
-    pub(crate) fn rescan_plugins(&mut self) {
-        self.plugin_manager = crate::core::plugin_manager::PluginManager::load_all();
-        if let Some(name) = self.mode_name.clone() {
-            let name = name.to_string();
-            let survives = self.app_config.modes.contains_key(&name)
-                || self.plugin_manager.find_by_name(&name).is_some();
-            if !survives {
-                eprintln!(
-                    "aerofi: warning: plugin {name:?} was removed; \
-showing all sources"
-                );
-                self.mode_name = None;
-                self.mode_mask = None;
-            }
-        }
-        self.refilter(None);
-        if self.selected >= self.filtered.len() {
-            self.selected = 0;
-        }
-        println!(
-            "aerofi: rescanned plugin directories ({} plugin(s))",
-            self.plugin_manager.plugins.len()
-        );
     }
 
     /// Start background icon processing for the given jobs (collected on
